@@ -1,0 +1,10 @@
+{
+  "roi": [
+    0,
+    0,
+    640,
+    480
+  ],
+  "axis": 0,
+  "vehicle_events_enabled": false
+}

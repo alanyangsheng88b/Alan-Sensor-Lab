@@ -1,0 +1,21 @@
+[Unit]
+Description=Digua YOLO read-only XiaoZhi MCP tools
+After=NetworkManager.service digua-yolo.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=sunrise
+Group=sunrise
+WorkingDirectory=/home/sunrise/digua-yolo-voice/current
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -B -u /home/sunrise/digua-yolo-voice/current/cloud_pipe.py --config /home/sunrise/.config/digua-yolo/voice-mcp.json --state /run/digua-voice/state.json
+RuntimeDirectory=digua-voice
+RuntimeDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

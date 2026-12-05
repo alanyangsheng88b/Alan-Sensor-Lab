@@ -1,0 +1,21 @@
+{
+  "host": "192.0.2.10",
+  "user": "DEVICE_USER",
+  "local_port": 8765,
+  "remote_port": 8080,
+  "rotation": 0,
+  "remote_dir": "/home/DEVICE_USER/digua-yolo",
+  "fingerprint": "REPLACE_WITH_VERIFIED_SSH_FINGERPRINT",
+  "esp32_port": "/dev/cu.EXAMPLE_SCREEN",
+  "rdk_debug_port": null,
+  "bridge_interval_seconds": 0.5,
+  "default_model": "tros-body",
+  "wifi_ssid": "EXAMPLE_WIFI",
+  "wireless_enabled": true,
+  "rdk_service": "digua-yolo.service",
+  "wireless_remote_dir": "/home/DEVICE_USER/digua-yolo-wireless/current",
+  "last_verified_rdk_debug_port": "/dev/cu.EXAMPLE_DEBUG",
+  "voice_port": "/dev/cu.EXAMPLE_VOICE",
+  "voice_enabled": true,
+  "voice_service": "digua-yolo-voice.service"
+}

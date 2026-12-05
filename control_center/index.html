@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Alan RDK · 控制中心</title><link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="site-head">
+ <div class="brand">A<span>ALAN / RDK X5</span></div>
+ <div class="header-right"><span class="version">V4.8</span><button id="stopGateway" class="quiet">关闭网关</button></div>
+</header>
+<main>
+ <section id="login"><h2>安全登录</h2><p>Mac 本机自动进入；其他设备使用网关口令登录。</p><label>网关口令<input id="password" type="password" autocomplete="current-password"></label><button id="signin">登录</button></section>
+ <div id="workspace" hidden>
+  <nav class="page-nav" aria-label="控制中心页面">
+   <button id="navNetwork" class="page-tab selected" type="button" aria-controls="pageNetwork" aria-current="page">Wi-Fi 配置 / 设备信息</button>
+   <button id="navPose" class="page-tab" type="button" aria-controls="pagePose">ALAN 姿态</button>
+  </nav>
+  <div id="pageNetwork" class="page-content">
+   <div class="intro"><div class="eyebrow">网络与设备</div><h1>连上网络，随时接续。</h1><p>USB-C 用于管理和新环境配网；先验证无线 SSH 和视频，再拔 USB-C。</p></div>
+   <section class="overview">
+    <div class="section-head"><div><div class="eyebrow">当前连接</div><h2 id="connection">正在检测设备…</h2></div><button id="discover">自动修复连接</button></div>
+    <p id="recovery" role="status">正在检查连接…</p>
+    <div class="route-grid">
+     <article><span class="route-icon">↔</span><h3>USB-C · 有线管理</h3><p id="usbSummary" class="link-state state-fail" role="status">尚未连接</p><small>CDC ECM · Wi-Fi 切换时的备用通道</small></article>
+     <article><span class="route-icon">⌁</span><h3>Wi-Fi · 无线接续</h3><p id="wifiSummary" class="link-state state-fail" role="status">尚未验证</p><small>必须实际通过无线 SSH 和视频检查</small></article>
+    </div>
+   </section>
+   <section><div class="section-head"><h2>ESP32 触摸屏</h2><button id="espReconnect" class="secondary">重新检测联动</button></div><p id="espStatus" role="status">正在检测</p><p class="hint">USB串口只作诊断；日常数据由RDK直接无线发送。发现响应不等于认证ACK或屏幕显示通过。</p></section><section class="handoff">
+    <div class="section-head"><div><div class="eyebrow">拔线验证</div><h2 id="handoffTitle">先验证无线连接</h2></div><button id="verifyWireless">验证无线连接</button></div>
+    <p id="handoffMessage" role="status">将独立检查无线 SSH、指纹、免密认证和视频接口。</p>
+    <div id="networkPair" class="network-pair"></div>
+   </section>
+   <section>
+    <div class="section-head"><div><div class="eyebrow">智能 Wi-Fi 配网</div><h2>附近网络与已知网络</h2></div><button id="scan" class="secondary">立即重新扫描</button></div>
+    <p id="scanHint" class="hint" role="status">进入此页面后自动扫描附近 Wi-Fi；已保存网络无需重新输入密码。</p>
+    <ol class="steps"><li><b>01</b><span>USB-C 连上 RDK<small>保持管理通道</small></span></li><li><b>02</b><span>选择并保存 Wi-Fi<small>密码只在新网络输入</small></span></li><li><b>03</b><span>Mac 加入目标网络<small>验证无线再拔线</small></span></li></ol>
+    <div class="form-grid">
+     <label>附近 / 已保存网络<select id="ssid"><option value="">正在读取网络…</option></select></label>
+     <label>手动输入 SSID<input id="ssidManual" autocomplete="off" placeholder="隐藏网络、中文或带空格的名称"></label>
+     <div class="secret-control"><label for="wifiPassword" id="wifiPasswordLabel">新 Wi-Fi 密码</label><p id="credentialStatus" class="credential-status">已知网络复用 RDK 安全保存的密码，不在网页回填。</p><input id="wifiPassword" type="password" name="rdk_wifi_network_key" autocomplete="off" data-lpignore="true" data-1p-ignore="true" placeholder="仅首次接入新网络时输入"></div>
+     <label>自动连接优先级<input id="wifiPriority" type="number" min="-999999" max="999999" value="100"></label>
+    </div>
+    <div class="button-row"><button id="wifiConnect">连接所选网络</button><button id="knownNetworks" class="secondary">读取已保存网络</button></div>
+    <p class="hint">切换前请保持 USB-C 管理连接。90 秒内未确认由 RDK 本机尝试回滚；失败时网页显示真实结果。</p>
+    <p id="wifiProgress" role="status"></p>
+    <div class="button-row"><button id="wifiKeep" class="secondary">验证后确认保存</button><button id="wifiRollback" class="quiet">恢复原网络</button></div>
+    <details><summary>扫描结果与热点说明</summary><pre id="networks">尚未扫描</pre><pre id="knownList">正在获取已保存网络…</pre><p>手机热点请开启「允许其他人加入」；必要时开启最大兼容性并停留在热点设置页面。</p></details>
+   </section>
+   <section><div class="section-head"><h2>设备信息与诊断</h2><button id="refresh" class="quiet">更新状态</button></div>
+    <div id="cards" class="cards"></div>
+    <details><summary>CH340 串口 · 备用恢复</summary><p>USB 调试串口不同于 USB-C 网络 SSH。</p><select id="ports" aria-label="串口设备"></select><button id="serialRefresh" class="secondary">重新检测串口</button><button id="serial" class="secondary">打开串口终端</button><p id="serialHint">正在检测</p></details>
+    <details><summary>完整设备诊断</summary><pre id="status"></pre></details>
+   </section>
+  </div>
+  <div id="pagePose" class="page-content" hidden><section><h2>RDK → ESP32 联动</h2><p id="espPoseStatus" role="status">等待实机数据</p></section>
+   <div class="intro"><div class="eyebrow">ALAN 姿态控制台</div><h1>实时识别与动作记录</h1><p>保持现有 RDK V4.6 推理服务不变，复用原视频与状态接口。</p></div>
+   <section class="pose-status-grid"><div><span class="metric-label">姿态识别</span><strong id="poseServiceStatus" class="state-fail">待检测</strong></div><div><span class="metric-label">实时 FPS</span><strong id="fpsValue">—</strong></div><div><span class="metric-label">管理连接</span><strong id="poseChannel">—</strong></div></section>
+   <div class="work-grid">
+    <section id="previewPanel" class="preview-section"><div class="section-head"><h2>ALAN 实时预览</h2><button id="preview" class="secondary">打开实时画面</button></div>
+     <div class="preview-sizes" role="group" aria-label="画面大小"><button id="viewFull" class="secondary" aria-pressed="false">全屏</button><button id="viewMedium" class="secondary" aria-pressed="true">中屏</button><button id="viewSmall" class="secondary" aria-pressed="false">小屏</button></div>
+     <img id="frame" alt="RDK 实时姿态识别标注画面" hidden><p class="hint">画面为已有服务快照，刷新率不等于模型推理 FPS。</p><details><summary>原始姿态状态</summary><pre id="pose"></pre></details>
+    </section>
+    <section><h2>控制面板</h2><p>查询服务、近期日志及场景记忆；危险操作必须二次确认。</p><div id="actions" class="control-actions"></div><pre id="result" role="status">选择操作查看结果</pre></section>
+   </div>
+   <section id="rdkHistory"><div class="section-head"><h2>ESP32 保存的名称与姿势历史</h2><button id="reloadHistory" class="secondary">刷新设备历史</button></div>
+    <p id="historyStatus" role="status">连接 RDK 后读取</p><p class="hint">直接读取 RDK 学习数据库；样本保存成功不等于已经准确识别。设备离线时明确显示读取失败。</p>
+    <div class="record-grid"><div><h3>已保存人物</h3><div id="rdkPeople" class="record-list"></div></div><div><h3>姿势 / 动作样本</h3><div id="rdkSamples" class="record-list"></div></div></div>
+    <details><summary>学习版本历史</summary><div id="rdkVersions" class="record-list"></div></details>
+   </section>
+   <section><div class="section-head"><div><div class="eyebrow">Mac 本机备注</div><h2>补充名称与姿势备注</h2></div><button id="reloadAnnotations" class="quiet">刷新记录</button></div>
+    <p class="hint">以下人物名称、姿势和记录仅保存到 Mac 本机私有文件，不会写入 RDK 学习数据库，也不代表训练完成。</p>
+    <div class="form-grid"><label>人物 ID<input id="personId" maxlength="64" placeholder="例如 #1"></label><label>人物名称<input id="personName" maxlength="80" placeholder="例如 Alan"></label></div>
+    <div class="button-row"><button id="savePerson" class="secondary">保存人物名称</button></div>
+    <div class="form-grid"><label>姿势 / 动作名称<input id="poseName" maxlength="100" placeholder="例如 挥手"></label><label>动作备注<input id="poseNotes" maxlength="1000" placeholder="识别情况、场景或纠错说明"></label></div>
+    <div class="button-row"><button id="saveRecord">保存一条姿势记录</button></div>
+    <p id="annotationMessage" role="status"></p>
+    <div class="record-grid"><div><h3>已保存人物</h3><div id="personList" class="record-list"><p>暂无人物</p></div></div><div><h3>最近动作记录</h3><div id="observationList" class="record-list"><p>暂无记录</p></div></div></div>
+   </section>
+   <section><h2>SSH / 串口终端</h2><p>使用当前可达管理通道；USB 拔插后需重开交互终端，不会重放命令。</p>
+    <input id="terminalPassword" type="password" autocomplete="off" placeholder="其他设备需再次输入网关口令">
+    <button id="ssh">打开 SSH</button><button id="close" class="quiet">断开</button><p id="terminalState">未连接</p>
+    <pre id="terminal" tabindex="0"></pre><form id="send"><input id="command" aria-label="终端命令" placeholder="输入命令" autocomplete="off" autocapitalize="none" autocorrect="off"><button>发送</button></form><button id="interrupt" class="quiet">Ctrl+C</button><button id="enter" class="quiet">回车</button>
+   </section>
+  </div>
+ </div>
+ <p id="error" role="alert"></p>
+ <footer>Alan RDK · 私有 Mac 网关 · 关闭网页不会停止 RDK 姿态识别</footer>
+</main>
+<script src="/app.js"></script>
+</body></html>

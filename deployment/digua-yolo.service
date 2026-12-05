@@ -1,0 +1,22 @@
+[Unit]
+Description=Digua YOLO camera and direct ESP32 wireless link
+After=NetworkManager.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=sunrise
+Group=sunrise
+WorkingDirectory=/home/sunrise/digua-yolo-wireless/current
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=DIGUA_RUNTIME_DIR=/run/digua-yolo
+ExecStart=/usr/bin/python3 -B -u /home/sunrise/digua-yolo-wireless/current/yolo_stream.py --port 8080 --model yolov5 --output /run/digua-yolo/preview --wireless-key /home/sunrise/.config/digua-yolo/wireless-key
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=digua-yolo
+RuntimeDirectoryMode=0700
+UMask=0077
+TimeoutStopSec=45
+
+[Install]
+WantedBy=multi-user.target

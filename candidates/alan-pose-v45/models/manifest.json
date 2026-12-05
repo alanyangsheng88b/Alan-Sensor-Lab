@@ -1,0 +1,58 @@
+{
+  "name": "OSNet x0.25 MSMT17",
+  "purpose": "pretrained person re-identification appearance embedding",
+  "model_file": "osnet_x0_25_msmt17.onnx",
+  "sha256": "f0ee440995566f10a45cc52b2e297c97c7e82b52b80e189262582250dfd3acff",
+  "bytes": 891014,
+  "license": "MIT - upstream repository license; checkpoint card supplies no separate terms",
+  "upstream_repository": "https://github.com/KaiyangZhou/deep-person-reid",
+  "architecture_commit": "f8cd150fdf77e8d9e1ed143b7f308c2c609ded50",
+  "architecture_sha256": "c7c1c29187d6330f859c91da229271531920464c7011aec13842a086b2263cae",
+  "weight_url": "https://huggingface.co/kaiyangzhou/osnet/resolve/a5c5cc037c24235cda3b21085b93ad77c9616224/osnet_x0_25_msmt17_combineall_256x128_amsgrad_ep150_stp60_lr0.0015_b64_fb10_softmax_labelsmooth_flip_jitter.pth",
+  "weight_sha256": "cf55163d78fc44c62c82f85ab62d39f10438679b5abe8c698ae08cfa84aa6e18",
+  "weight_bytes": 9336983,
+  "export": {
+    "torch": "2.14.0",
+    "onnx": "1.23.2",
+    "opset": 11,
+    "eval": true,
+    "state_dict_strict": true,
+    "classification_head": "excluded by eval forward",
+    "input_shape": [
+      1,
+      3,
+      256,
+      128
+    ],
+    "output_shape": [
+      1,
+      512
+    ]
+  },
+  "preprocess": {
+    "crop": "detected person bounding box BGR crop",
+    "resize_width": 128,
+    "resize_height": 256,
+    "color": "RGB",
+    "scale": 0.00392156862745098,
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ],
+    "layout": "NCHW",
+    "dtype": "float32",
+    "output": "L2 normalize before cosine similarity"
+  },
+  "validation": {
+    "onnx_checker": "PASS",
+    "opencv_local_forward": "PASS - actual synthetic tensor forward",
+    "rdk_opencv": "4.11.0 read-only confirmed, model forward NOT TESTED due SSH timeout",
+    "human_identity_accuracy": "NOT TESTED - requires real-person multi-session acceptance"
+  }
+}

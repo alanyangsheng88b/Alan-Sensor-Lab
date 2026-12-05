@@ -1,0 +1,20 @@
+[Unit]
+Description=Alan pose V4.6 candidate sidecar (manual activation only)
+After=digua-yolo.service
+
+[Service]
+Type=simple
+User=sunrise
+WorkingDirectory=/home/sunrise/digua-pose-v46/current
+Environment=OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+ExecStart=/usr/bin/python3 rdk/service.py --database /home/sunrise/digua-pose-v46/data/candidate.sqlite3 --evidence /home/sunrise/digua-pose-v46/data/last-run.json --enable-control --enable-pose59 --key-file /home/sunrise/.config/digua-yolo/wireless-key --model models/osnet_x0_25_msmt17.onnx
+Restart=on-failure
+RestartSec=5
+Nice=10
+CPUQuota=30%
+MemoryMax=256M
+TasksMax=32
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
