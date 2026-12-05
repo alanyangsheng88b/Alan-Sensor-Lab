@@ -27,8 +27,11 @@ class UnifiedUI(unittest.TestCase):
         for script in scripts:self.assertIn('| '+script.stem+' |',mapping)
     def test_safe_action_contract(self):
         server=(ROOT/'server.py').read_text()
-        self.assertIn("name in REMOTE_ACTIONS and REMOTE_ACTIONS[name][2]",server)
-        self.assertIn("name in ACTIONS and ACTIONS[name][2]",server)
+        self.assertIn("if name=='pose-stop':",server)
+        self.assertIn("if risk and d.get('confirm')!=label",server)
+        self.assertIn("ACTION_LOCK=asyncio.Lock()",server)
+        self.assertIn("async def scene_transition(name):",server)
+        self.assertIn('sys.modules["runtime"]=runtime',server)
         self.assertIn("'cafe-process-status'",server)
 
 if __name__=='__main__':unittest.main()

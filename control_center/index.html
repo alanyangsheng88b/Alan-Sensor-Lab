@@ -7,7 +7,7 @@
 <body>
 <header class="site-head">
  <div class="brand">A<span>ALAN / RDK X5</span></div>
- <div class="header-right"><span class="version">V1.1 · Phase A</span><button id="stopGateway" class="quiet">关闭网关</button></div>
+ <div class="header-right"><span class="version">V1.1 · 开发版</span><button id="stopGateway" class="quiet">关闭网关</button></div>
 </header>
 <main>
  <section id="login"><h2>安全登录</h2><p>Mac 本机自动进入；其他设备使用网关口令登录。</p><label>网关口令<input id="password" type="password" autocomplete="current-password"></label><button id="signin">登录</button></section>
@@ -23,7 +23,7 @@
   <div id="pageDashboard" class="page-content">
    <div class="intro"><div class="eyebrow">统一控制中心 / V1.1</div><h1>设备与 AI 服务总览</h1><p>只显示网关实际返回的数据；未验证的服务状态不会显示为运行中。</p></div>
    <section><div class="section-head"><h2>设备连接与运行指标</h2><button id="dashboardRefresh" class="secondary">刷新状态</button></div><div id="dashboardMetrics" class="cards" aria-live="polite"></div><p id="dashboardUpdated" class="hint" role="status">尚未获取状态</p></section>
-   <section><h2>AI 服务</h2><div id="serviceCards" class="service-grid"></div><p class="hint">实时检测为共享视频源；日常网页暂不允许停止共享服务或切换部署版本。</p><pre id="dashboardResult" role="status">暂无操作</pre></section>
+   <section><h2>AI 服务</h2><div id="serviceCards" class="service-grid"></div><p class="hint">实时检测为共享视频源；场景与咖啡馆支持受控启停。视觉感知可启动已验收的姿态服务，但网页暂不允许停止共享服务或切换部署版本。</p><pre id="dashboardResult" role="status">暂无操作</pre></section>
    <section><div class="section-head"><h2>实时画面</h2><button id="dashboardPreview">进入视觉感知</button></div><img id="dashboardFrame" alt="实时标注画面" hidden><p id="dashboardFrameState" role="status">等待可验证的画面</p></section>
    <section><h2>本次会话操作记录</h2><div id="operationHistory" class="record-list" aria-live="polite"><p>暂无操作</p></div><p class="hint">仅保留操作名称与结果分类；不会上传日志、身份数据或凭据。</p></section>
   </div>

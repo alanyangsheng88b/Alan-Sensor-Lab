@@ -1,17 +1,17 @@
 # 22 个入口映射（Phase A）
 
-全部 .command 已逐项检查；以下为源码映射，并非硬件验收。网关 API 继承现有本地/HTTPS会话、Origin 和固定 SSH 指纹保护。表内“暂锁”指网页 API 拒绝变更，原脚本仍保留。所有硬件操作均未执行。
+全部 .command 已逐项检查；以下为源码映射，并非硬件验收。网关 API 继承现有本地/HTTPS会话、Origin 和固定 SSH 指纹保护。表内“暂锁”指网页 API 拒绝变更，原脚本仍保留。受控启停已编写，未经运行时验收。所有硬件操作均未执行。
 
 | 原入口 (.command) | 现有实现 | 网页/API | 参数与权限 | 状态 |
 |---|---|---|---|---|
-| 停止咖啡馆行为 | scene_memory/cafe/deploy.py stop | /api/action cafe-stop | 确认 / 依赖验收 | 暂锁 |
-| 停止场景记忆 | scene_memory/remote.py stop | /api/action memory-stop | 确认 / 咖啡馆依赖 | 暂锁 |
+| 停止咖啡馆行为 | scene_memory/cafe/deploy.py stop | /api/action cafe-stop | 确认 / 独立进程复查 | 已接入，待测试 |
+| 停止场景记忆 | scene_memory/remote.py stop | /api/action memory-stop | 确认 / 咖啡馆须停止 | 已接入，待测试 |
 | 停止姿态识别 | pose.manage stop --apply | /api/action pose-stop | 共享源保护 | 暂锁；非等价 |
 | 停止实时检测 | scripts/launch.py stop | 待设计独立停止 | 共享源保护 | 保留脚本 |
 | 切换RDK网络 | tools/network_setup.py | /api/wifi switch/keep/rollback | SSID、密码、优先级、确认 | 原功能复用 |
-| 启动咖啡馆行为 | scene_memory/cafe/deploy.py start | /api/action cafe-start | 依赖验收 | 暂锁 |
-| 启动场景记忆 | scene_memory/remote.py start | /api/action memory-start | 依赖验收 | 暂锁 |
-| 启动姿态识别 | pose.manage start --apply | /api/connect（现有已验收版本） | 原入口可能切版本 | 启动器复用；非等价 |
+| 启动咖啡馆行为 | scene_memory/cafe/deploy.py start | /api/action cafe-start | 确认 / 检测、姿态、场景新鲜度 | 已接入，待测试 |
+| 启动场景记忆 | scene_memory/remote.py start | /api/action memory-start | 确认 / 检测服务运行 | 已接入，待测试 |
+| 启动姿态识别 | pose.manage start --apply | /api/action pose-start | 确认 / CONNECT_SCRIPT 验证现有版本 | 已接入；非旧版切换，待测试 |
 | 启动实时检测 | scripts/launch.py start | /api/connect（现有版本） | 原入口可能改模型 | 启动器复用；非等价 |
 | 启动控制中心 | control_center/launcher.py | 本机启动器 | 本机 | 复用 |
 | 回滚姿态RDK | pose.manage rollback --apply | 待设计受控回滚 | 版本验证/确认 | 保留脚本 |

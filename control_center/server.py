@@ -447,29 +447,68 @@ REMOTE_ACTIONS={
  'pose-start':('启动姿态识别','sudo -n systemctl start digua-yolo.service digua-pose-v46.service',True),
  'pose-stop':('停止姿态识别','sudo -n systemctl stop digua-pose-v46.service digua-yolo.service',True),
 }
-async def action(r):
- d=await r.json();name=d.get('action')
- if not isinstance(name,str):raise web.HTTPBadRequest(text='无效操作')
- # Phase A deliberately blocks service mutations until shared dependencies are verified.
- if name in REMOTE_ACTIONS and REMOTE_ACTIONS[name][2]:
-  raise web.HTTPConflict(text='日常网页暂不执行共享服务变更；请使用原维护入口并核对依赖')
- if name in ACTIONS and ACTIONS[name][2]:
-  raise web.HTTPConflict(text='场景服务控制待依赖验收；请使用原维护入口')
- if not HOST:raise web.HTTPServiceUnavailable(text='尚未发现可信 RDK')
- if name in REMOTE_ACTIONS:
-  label,command,risk=REMOTE_ACTIONS[name]
-  if risk and d.get('confirm')!=label:raise web.HTTPConflict(text='请确认：'+label)
-  return web.json_response({'output':await remote(command)})
- if name not in ACTIONS:raise web.HTTPNotFound()
+ACTION_LOCK=asyncio.Lock()
+async def script_action(name):
+ # Do not import legacy runtime: its ensure_ssh can rediscover and rewrite connection.json.
+ # The fixed shim is scoped to this child, using the gateway's pinned identity and current host.
  label,args,risk=ACTIONS[name]
  if name=='cafe-status':
   now=time.time();args=[*args,'--start',str(now-600),'--end',str(now)]
- if risk and d.get('confirm')!=label:raise web.HTTPConflict(text='请确认：'+label)
- # Existing scripts use runtime CFG and may have a stale IP. Do not run against a different target.
- # Adapt only the child process's runtime; never rewrite production connection.json.
  options=ssh_args()[1:-1]
- wrapper='import sys,runpy;sys.path.insert(0,"scripts");import runtime;runtime.CFG["host"]='+repr(HOST)+';runtime.ssh_options=lambda:'+repr(options)+';sys.argv='+repr(args)+';runpy.run_path(sys.argv[0],run_name="__main__")'
- return web.json_response({'output':await run([str(ROOT/'.venv/bin/python'),'-c',wrapper],60)})
+ target=ssh_args()[-1]
+ await remote('true')
+ wrapper=('import sys,runpy,types;sys.path.insert(0,"scripts");'
+          'runtime=types.ModuleType("runtime");runtime.ssh_options=lambda:'+repr(options)+';'
+          'runtime.target=lambda:'+repr(target)+';runtime.ensure_ssh=lambda:None;'
+          'sys.modules["runtime"]=runtime;sys.argv='+repr(args)+';'
+          'runpy.run_path(sys.argv[0],run_name="__main__")')
+ return await run([str(ROOT/'.venv/bin/python'),'-c',wrapper],60)
+
+def process_state(output):
+ try:
+  data=json.loads(output)
+  if type(data.get('running')) is bool:return data
+ except (TypeError,ValueError,AttributeError):pass
+ raise RuntimeError('设备未返回有效进程状态；不推断服务运行情况')
+
+async def scene_transition(name):
+ service=name.split('-')[0]
+ starting=name.endswith('-start')
+ if starting:
+  await remote('systemctl is-active --quiet digua-yolo.service')
+ if name=='cafe-start':
+  await remote('systemctl is-active --quiet digua-pose-v46.service')
+  memory=process_state(await script_action('memory-status'))
+  age=memory.get('status_age_s')
+  if not memory['running'] or type(age) not in (int,float) or not 0<=age<=10:
+   raise RuntimeError('先启动场景记忆并确认采集状态新鲜，再启动咖啡馆行为')
+ if name=='memory-stop':
+  cafe=process_state(await script_action('cafe-process-status'))
+  if cafe['running']:raise RuntimeError('咖啡馆行为仍在运行；请先停止咖啡馆行为')
+ output=await script_action(name)
+ check=process_state(await script_action('memory-status' if service=='memory' else 'cafe-process-status'))
+ if check['running']!=starting:raise RuntimeError('操作已返回，但独立状态检查未达到目标')
+ return json.dumps({'command_output':output,'verified_process_running':check['running'],'status':check,
+                    'note':'仅验证进程；采集数据新鲜度仍需检查'},ensure_ascii=False,indent=2)
+
+async def action(r):
+ d=await r.json();name=d.get('action')
+ if not isinstance(name,str):raise web.HTTPBadRequest(text='无效操作')
+ if name not in REMOTE_ACTIONS and name not in ACTIONS:raise web.HTTPNotFound()
+ label,command,risk=(REMOTE_ACTIONS if name in REMOTE_ACTIONS else ACTIONS)[name]
+ if risk and d.get('confirm')!=label:raise web.HTTPConflict(text='请确认：'+label)
+ if name=='pose-stop':
+  raise web.HTTPConflict(text='姿态与实时检测存在共享依赖；停止操作暂未开放')
+ if not HOST:raise web.HTTPServiceUnavailable(text='尚未发现可信 RDK')
+ if ACTION_LOCK.locked():raise web.HTTPConflict(text='已有服务操作正在执行，请稍后查询状态')
+ async with ACTION_LOCK:
+  if name=='pose-start':
+   output=await remote(CONNECT_SCRIPT,timeout=45)
+   await remote('systemctl is-active --quiet digua-yolo.service && systemctl is-active --quiet digua-pose-v46.service')
+   return web.json_response({'output':output+'\n已复查两个 systemd 进程；仍需检查实时画面及认证ACK。'})
+  if name in REMOTE_ACTIONS:return web.json_response({'output':await remote(command)})
+  if risk:return web.json_response({'output':await scene_transition(name)})
+  return web.json_response({'output':await script_action(name)})
 async def proxy(r):
  path=r.match_info['path']
  if path not in ('status','interaction','health','snapshot.jpg','raw.jpg'):raise web.HTTPNotFound()

@@ -90,22 +90,25 @@ bind('refresh',refresh);bind('discover',async()=>{await api('/api/repair',{});$(
 bind('serialRefresh',refresh);
 // V1.1: fixed operator actions; no arbitrary command input outside the authenticated terminal.
 const safeActions=[
- ['pose-status','姿态服务状态','actions'],['voice-status','语音服务状态','voiceActions'],
+ ['pose-status','姿态服务状态','actions'],['pose-start','启动姿态识别','actions',true],['voice-status','语音服务状态','voiceActions'],
  ['logs','近期姿态日志','systemActions'],['memory-status','场景记忆状态','sceneActions'],
- ['cafe-process-status','咖啡馆进程状态','sceneActions'],['cafe-status','查询咖啡馆行为','sceneActions']
+ ['cafe-process-status','咖啡馆进程状态','sceneActions'],['cafe-status','查询咖啡馆行为','sceneActions'],
+ ['memory-start','启动场景记忆','sceneActions',true],['memory-stop','停止场景记忆','sceneActions',true],
+ ['cafe-start','启动咖啡馆行为','sceneActions',true],['cafe-stop','停止咖啡馆行为','sceneActions',true]
 ];
 const resultIds={actions:'result',sceneActions:'sceneResult',voiceActions:'voiceResult',systemActions:'systemResult'};
 let actionBusy=false, previewSource='snapshot.jpg',rotation=0,mirrored=false;
-async function performAction(id,label,resultId,button){
+async function performAction(id,label,resultId,button,risk=false){
  if(actionBusy)return;
- actionBusy=true;button.disabled=true;$(resultId).textContent='正在读取设备…';
+ if(risk&&!confirm('确认'+label+'？仅控制已安装的服务，不切换部署版本。'))return;
+ actionBusy=true;button.disabled=true;$(resultId).textContent=risk?'正在执行并复查进程状态…':'正在读取设备…';
  let outcome='请求完成（不代表硬件验收）';
- try{const data=await api('/api/action',{action:id});$(resultId).textContent=data.output||'未返回内容';}
+ try{const data=await api('/api/action',{action:id,confirm:risk?label:''});$(resultId).textContent=data.output||'未返回内容';}
  catch(e){outcome='请求失败';$(resultId).textContent=e.message;}
  finally{actionBusy=false;button.disabled=false;const item=document.createElement('p');item.textContent=new Date().toLocaleTimeString()+' · '+label+' · '+outcome;$('operationHistory').prepend(item);while($('operationHistory').children.length>20)$('operationHistory').lastElementChild.remove();}
 }
-for(const [id,label,target] of safeActions){
- const b=document.createElement('button');b.textContent=label;b.onclick=()=>performAction(id,label,resultIds[target],b);$(target).append(b);
+for(const [id,label,target,risk] of safeActions){
+ const b=document.createElement('button');b.textContent=label;b.onclick=()=>performAction(id,label,resultIds[target],b,risk);$(target).append(b);
 }
 function displayValue(v,unit=''){return typeof v==='number'&&Number.isFinite(v)?v.toFixed(2)+unit:'未获取'}
 function renderDashboard(s){
