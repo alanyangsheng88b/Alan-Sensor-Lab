@@ -2,21 +2,32 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Alan RDK · 控制中心</title><link rel="stylesheet" href="/style.css">
+<title>大A智能感知实验室 · 统一控制中心</title><link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header class="site-head">
  <div class="brand">A<span>ALAN / RDK X5</span></div>
- <div class="header-right"><span class="version">V4.8</span><button id="stopGateway" class="quiet">关闭网关</button></div>
+ <div class="header-right"><span class="version">V1.1 · Phase A</span><button id="stopGateway" class="quiet">关闭网关</button></div>
 </header>
 <main>
  <section id="login"><h2>安全登录</h2><p>Mac 本机自动进入；其他设备使用网关口令登录。</p><label>网关口令<input id="password" type="password" autocomplete="current-password"></label><button id="signin">登录</button></section>
  <div id="workspace" hidden>
   <nav class="page-nav" aria-label="控制中心页面">
-   <button id="navNetwork" class="page-tab selected" type="button" aria-controls="pageNetwork" aria-current="page">Wi-Fi 配置 / 设备信息</button>
-   <button id="navPose" class="page-tab" type="button" aria-controls="pagePose">ALAN 姿态</button>
+   <button id="navDashboard" class="page-tab selected" type="button" aria-controls="pageDashboard" aria-current="page">总览</button>
+   <button id="navNetwork" class="page-tab" type="button" aria-controls="pageNetwork">设备管理</button>
+   <button id="navPose" class="page-tab" type="button" aria-controls="pagePose">视觉感知</button>
+   <button id="navScene" class="page-tab" type="button" aria-controls="pageScene">场景与行为</button>
+   <button id="navVoice" class="page-tab" type="button" aria-controls="pageVoice">语音</button>
+   <button id="navSystem" class="page-tab" type="button" aria-controls="pageSystem">系统维护</button>
   </nav>
-  <div id="pageNetwork" class="page-content">
+  <div id="pageDashboard" class="page-content">
+   <div class="intro"><div class="eyebrow">统一控制中心 / V1.1</div><h1>设备与 AI 服务总览</h1><p>只显示网关实际返回的数据；未验证的服务状态不会显示为运行中。</p></div>
+   <section><div class="section-head"><h2>设备连接与运行指标</h2><button id="dashboardRefresh" class="secondary">刷新状态</button></div><div id="dashboardMetrics" class="cards" aria-live="polite"></div><p id="dashboardUpdated" class="hint" role="status">尚未获取状态</p></section>
+   <section><h2>AI 服务</h2><div id="serviceCards" class="service-grid"></div><p class="hint">实时检测为共享视频源；日常网页暂不允许停止共享服务或切换部署版本。</p><pre id="dashboardResult" role="status">暂无操作</pre></section>
+   <section><div class="section-head"><h2>实时画面</h2><button id="dashboardPreview">进入视觉感知</button></div><img id="dashboardFrame" alt="实时标注画面" hidden><p id="dashboardFrameState" role="status">等待可验证的画面</p></section>
+   <section><h2>本次会话操作记录</h2><div id="operationHistory" class="record-list" aria-live="polite"><p>暂无操作</p></div><p class="hint">仅保留操作名称与结果分类；不会上传日志、身份数据或凭据。</p></section>
+  </div>
+  <div id="pageNetwork" class="page-content" hidden>
    <div class="intro"><div class="eyebrow">网络与设备</div><h1>连上网络，随时接续。</h1><p>USB-C 用于管理和新环境配网；先验证无线 SSH 和视频，再拔 USB-C。</p></div>
    <section class="overview">
     <div class="section-head"><div><div class="eyebrow">当前连接</div><h2 id="connection">正在检测设备…</h2></div><button id="discover">自动修复连接</button></div>
@@ -58,10 +69,10 @@
    <section class="pose-status-grid"><div><span class="metric-label">姿态识别</span><strong id="poseServiceStatus" class="state-fail">待检测</strong></div><div><span class="metric-label">实时 FPS</span><strong id="fpsValue">—</strong></div><div><span class="metric-label">管理连接</span><strong id="poseChannel">—</strong></div></section>
    <div class="work-grid">
     <section id="previewPanel" class="preview-section"><div class="section-head"><h2>ALAN 实时预览</h2><button id="preview" class="secondary">打开实时画面</button></div>
-     <div class="preview-sizes" role="group" aria-label="画面大小"><button id="viewFull" class="secondary" aria-pressed="false">全屏</button><button id="viewMedium" class="secondary" aria-pressed="true">中屏</button><button id="viewSmall" class="secondary" aria-pressed="false">小屏</button></div>
+     <div class="button-row"><button id="sourceAnnotated" class="secondary" aria-pressed="true">识别画面</button><button id="sourceRaw" class="secondary" aria-pressed="false">原始画面</button><button id="mirrorView" class="secondary" aria-pressed="false">镜像显示</button><button id="rotateView" class="secondary">旋转显示</button></div><div class="preview-sizes" role="group" aria-label="画面大小"><button id="viewFull" class="secondary" aria-pressed="false">全屏</button><button id="viewMedium" class="secondary" aria-pressed="true">中屏</button><button id="viewSmall" class="secondary" aria-pressed="false">小屏</button></div>
      <img id="frame" alt="RDK 实时姿态识别标注画面" hidden><p class="hint">画面为已有服务快照，刷新率不等于模型推理 FPS。</p><details><summary>原始姿态状态</summary><pre id="pose"></pre></details>
     </section>
-    <section><h2>控制面板</h2><p>查询服务、近期日志及场景记忆；危险操作必须二次确认。</p><div id="actions" class="control-actions"></div><pre id="result" role="status">选择操作查看结果</pre></section>
+    <section><h2>视觉服务检查</h2><p>日常操作不切换部署版本。显示变换只作用于网页画面。</p><div id="actions" class="control-actions"></div><pre id="result" role="status">选择操作查看结果</pre></section>
    </div>
    <section id="rdkHistory"><div class="section-head"><h2>ESP32 保存的名称与姿势历史</h2><button id="reloadHistory" class="secondary">刷新设备历史</button></div>
     <p id="historyStatus" role="status">连接 RDK 后读取</p><p class="hint">直接读取 RDK 学习数据库；样本保存成功不等于已经准确识别。设备离线时明确显示读取失败。</p>
@@ -77,6 +88,10 @@
     <p id="annotationMessage" role="status"></p>
     <div class="record-grid"><div><h3>已保存人物</h3><div id="personList" class="record-list"><p>暂无人物</p></div></div><div><h3>最近动作记录</h3><div id="observationList" class="record-list"><p>暂无记录</p></div></div></div>
    </section>
+   </div>
+  <div id="pageScene" class="page-content" hidden><div class="intro"><h1>场景与行为</h1><p>场景采集与咖啡馆分析共享视频和数据库。</p></div><section><h2>服务与查询</h2><div id="sceneActions" class="control-actions"></div><pre id="sceneResult" role="status">选择操作</pre><p class="hint">场景问题查询与定时测试尚待接入；原脚本仍可使用。原“10秒”脚本实际为16秒。</p></section></div>
+  <div id="pageVoice" class="page-content" hidden><div class="intro"><h1>语音服务</h1></div><section><h2>运行状态</h2><div id="voiceActions" class="control-actions"></div><pre id="voiceResult" role="status">选择操作</pre><p class="hint">MCP 配置暂保留在 Mac 本地专用配置脚本，不经局域网传递凭据。</p></section></div>
+  <div id="pageSystem" class="page-content" hidden><div class="intro"><h1>系统维护</h1><p>仅可信本地网关；不会自动执行终端命令。</p></div><section><h2>运行状态与诊断</h2><div id="systemActions" class="control-actions"></div><pre id="systemResult" role="status">选择操作</pre><p class="hint">版本回滚仍需使用原有专用脚本；网页不提供未经验证的部署操作。</p></section>
    <section><h2>SSH / 串口终端</h2><p>使用当前可达管理通道；USB 拔插后需重开交互终端，不会重放命令。</p>
     <input id="terminalPassword" type="password" autocomplete="off" placeholder="其他设备需再次输入网关口令">
     <button id="ssh">打开 SSH</button><button id="close" class="quiet">断开</button><p id="terminalState">未连接</p>

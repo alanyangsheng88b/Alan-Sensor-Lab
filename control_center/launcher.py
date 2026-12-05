@@ -51,7 +51,7 @@ def main():
     time.sleep(2)
    else:print('姿态或ESP尚未就绪，请查看页面设备状态；网关会继续自动重连。')
   except Exception as e:print('设备暂未连接，控制中心会继续自动发现：'+str(e))
-  subprocess.run(['open',URL+'/#pose'],check=True);print('已在默认浏览器打开控制中心；重复双击会复用当前网关。')
+  subprocess.run(['open',URL+'/#dashboard'],check=True);print('已在默认浏览器打开控制中心；重复双击会复用当前网关。')
 if __name__=='__main__':
  try:main()
  except Exception as e:print('启动失败：'+str(e));input('请修复上述问题后重试。按回车关闭。');sys.exit(1)

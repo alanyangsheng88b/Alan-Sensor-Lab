@@ -41,3 +41,6 @@
 .preview-section.preview-full .section-head h2{color:white}
 .preview-section.preview-full img{width:100%;height:calc(100dvh - 160px);max-height:none;object-fit:contain}
 .preview-section.preview-full details,.preview-section.preview-full>.hint{display:none}
+
+/* V1.1 responsive operator navigation and service cards */
+.page-nav{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}.page-tab{width:auto;margin:0;padding:12px 8px}.service-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.service-grid article{padding:16px;border:1px solid #d4dee7;border-radius:12px;min-width:0}.service-grid button{width:100%}#dashboardFrame{max-height:48vh;object-fit:contain;background:#10202e}.preview-section{overflow:hidden}#sourceRaw[aria-pressed="true"],#sourceAnnotated[aria-pressed="true"],#mirrorView[aria-pressed="true"]{background:#285e87;color:white}@media(max-width:700px){.page-nav{grid-template-columns:repeat(3,minmax(0,1fr));padding:8px 0}.page-tab{width:auto;min-height:44px}.service-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.service-grid article{padding:12px}}@media(max-width:360px){.service-grid{grid-template-columns:1fr}}

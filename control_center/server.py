@@ -45,7 +45,8 @@ ACTIONS={
  'memory-status':('场景记忆状态',['scene_memory/remote.py','status'],False),
  'memory-start':('启动场景记忆',['scene_memory/remote.py','start'],True),
  'memory-stop':('停止场景记忆',['scene_memory/remote.py','stop'],True),
- 'cafe-status':('查询咖啡馆行为',['scene_memory/cafe/query_recent.py'],False),
+ 'cafe-status':('查询咖啡馆行为',['scene_memory/cafe/deploy.py','run','--','query'],False),
+ 'cafe-process-status':('咖啡馆进程状态',['scene_memory/cafe/deploy.py','status'],False),
  'cafe-start':('启动咖啡馆行为',['scene_memory/cafe/deploy.py','start'],True),
  'cafe-stop':('停止咖啡馆行为',['scene_memory/cafe/deploy.py','stop'],True),
 }
@@ -448,12 +449,21 @@ REMOTE_ACTIONS={
 }
 async def action(r):
  d=await r.json();name=d.get('action')
+ if not isinstance(name,str):raise web.HTTPBadRequest(text='无效操作')
+ # Phase A deliberately blocks service mutations until shared dependencies are verified.
+ if name in REMOTE_ACTIONS and REMOTE_ACTIONS[name][2]:
+  raise web.HTTPConflict(text='日常网页暂不执行共享服务变更；请使用原维护入口并核对依赖')
+ if name in ACTIONS and ACTIONS[name][2]:
+  raise web.HTTPConflict(text='场景服务控制待依赖验收；请使用原维护入口')
+ if not HOST:raise web.HTTPServiceUnavailable(text='尚未发现可信 RDK')
  if name in REMOTE_ACTIONS:
   label,command,risk=REMOTE_ACTIONS[name]
   if risk and d.get('confirm')!=label:raise web.HTTPConflict(text='请确认：'+label)
   return web.json_response({'output':await remote(command)})
  if name not in ACTIONS:raise web.HTTPNotFound()
  label,args,risk=ACTIONS[name]
+ if name=='cafe-status':
+  now=time.time();args=[*args,'--start',str(now-600),'--end',str(now)]
  if risk and d.get('confirm')!=label:raise web.HTTPConflict(text='请确认：'+label)
  # Existing scripts use runtime CFG and may have a stale IP. Do not run against a different target.
  # Adapt only the child process's runtime; never rewrite production connection.json.
