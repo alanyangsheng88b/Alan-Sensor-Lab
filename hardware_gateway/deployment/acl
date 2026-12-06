@@ -1,0 +1,9 @@
+user gateway
+topic read alan/v1/device/+/telemetry/+
+topic read alan/v1/device/+/ack/+
+topic write alan/v1/device/+/command/+
+topic write alan/v1/signal/#
+
+pattern write alan/v1/device/%u/telemetry/+
+pattern write alan/v1/device/%u/ack/+
+pattern read alan/v1/device/%u/command/+

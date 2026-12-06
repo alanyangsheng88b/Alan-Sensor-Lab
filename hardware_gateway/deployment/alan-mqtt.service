@@ -1,0 +1,19 @@
+[Unit]
+Description=Alan isolated MQTT broker
+After=network.target
+
+[Service]
+Type=simple
+User=mosquitto
+Group=mosquitto
+ExecStart=/usr/sbin/mosquitto -c /etc/alan-mqtt/mosquitto.conf
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=96M
+
+[Install]
+WantedBy=multi-user.target

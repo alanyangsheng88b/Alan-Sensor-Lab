@@ -1,0 +1,21 @@
+name: Hardware Gateway candidate
+on:
+  push:
+    branches: [feature/alan-hardware-gateway-v1]
+  workflow_dispatch:
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hardware_gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest -v test_bus
+      - run: python -m py_compile bus.py gateway.py
+      - run: python -c "import gateway"
+      - run: bash -n install.sh

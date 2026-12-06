@@ -1,0 +1,40 @@
+import unittest
+from bus import Bus
+
+class TestBus(unittest.TestCase):
+    def setUp(self):
+        self.bus=Bus({"commands":{"esp":{"brightness":[0,1]}},"mappings":[
+            {"source":"rdk-x5/people","transport":"rdk","input":[0,4],"target":"esp/brightness","output":[0,1]}]})
+
+    def test_mapping(self):
+        self.bus.ingest("esp","heartbeat",1,"mqtt")
+        item=self.bus.ingest("rdk-x5","people",2,"rdk")
+        [(d,s,p)]=list(self.bus.mapped(item))
+        self.assertEqual((d,s,p["value"]),("esp","brightness",.5))
+        self.assertEqual(list(self.bus.mapped(item)),[])
+
+    def test_reject(self):
+        for value in [float("nan"),True,"1",float("inf")]:
+            with self.assertRaises(ValueError):
+                self.bus.ingest("esp","brightness",value,"mqtt")
+        with self.assertRaises(ValueError):
+            self.bus.command("esp","brightness",.5)
+        self.bus.ingest("esp","heartbeat",1,"mqtt")
+        with self.assertRaises(ValueError):
+            self.bus.command("esp","brightness",2)
+        with self.assertRaises(ValueError):
+            self.bus.command("esp","motor",1)
+
+    def test_retained(self):
+        self.bus.ingest("esp","heartbeat",1,"mqtt",retained=True)
+        self.assertFalse(self.bus.snapshot()["devices"][0]["online"])
+        self.assertEqual(list(self.bus.mapped(self.bus.ingest("rdk-x5","people",2,"rdk",retained=True))),[])
+
+    def test_ack(self):
+        self.bus.ingest("esp","heartbeat",1,"mqtt")
+        p=self.bus.command("esp","brightness",.4)
+        self.bus.ack("esp","brightness",{"request_id":p["request_id"],"status":"applied"})
+        self.assertEqual(self.bus.snapshot()["acks"][0]["request_id"],p["request_id"])
+
+if __name__=="__main__":
+    unittest.main()

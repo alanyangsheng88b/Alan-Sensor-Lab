@@ -1,0 +1,11 @@
+{
+  "mqtt_password": "GENERATED_AT_INSTALL",
+  "web_token": "GENERATED_AT_INSTALL",
+  "osc_bind": "127.0.0.1",
+  "osc_allowed_ips": [
+    "127.0.0.1"
+  ],
+  "osc_targets": [],
+  "commands": {},
+  "mappings": []
+}

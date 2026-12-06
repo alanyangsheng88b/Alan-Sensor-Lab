@@ -1,0 +1,44 @@
+# Alan Hardware Gateway V1.0 — candidate
+RDK-native service; no Mac SSH tunnel required during normal use. Existing digua-yolo and ESP firmware are unchanged.
+
+## One-time install (RDK, Ubuntu 22.04)
+Verify board IP, back up current configuration, check available disk and RAM.
+Run on RDK (not Mac):
+    sudo apt install python3-venv mosquitto mosquitto-clients openssl avahi-daemon
+    sudo bash hardware_gateway/install.sh YOUR_RDK_IPV4
+Use a trusted LAN, no router port forwarding. The installer does not edit the stock broker or existing vision services, but apt may start the stock Mosquitto service. Dedicated broker local port 18883 and TLS LAN port 8883. Web UI / WSS on 8780. OSC UDP 9000 loopback by default.
+Transfer /etc/alan-gateway/alan-ca.crt securely to clients, verify its fingerprint in person and trust the CA on each client. Never copy the CA private key. Browse https://YOUR_RDK_IPV4:8780 (or the actual hostname.local if mDNS works), enter web_token from local config. IP changes require certificate renewal for IP access; reserve DHCP address or use hostname.local. Leaf certificate expires in one year. Do not disable TLS verification.
+systemctl status alan-gateway alan-mqtt
+journalctl -u alan-gateway -u alan-mqtt -n 100 --no-pager
+
+## MQTT device pairing
+Choose unique device ID (ASCII letters, digits, underscore, hyphen; no reserved rdk-/osc- prefixes or gateway).
+    sudo mosquitto_passwd /etc/alan-mqtt/passwords esp32-demo
+    sudo systemctl restart alan-mqtt
+ESP32 uses MQTTS port 8883, user esp32-demo and the chosen password, verifies alan-ca.crt and hostname/IP. A device must send heartbeat at least every 5 seconds and subscribe to its own command topics. Use NTP for command expiry. Existing firmware is NOT yet adapted.
+Topics:
+- alan/v1/device/esp32-demo/telemetry/heartbeat JSON {"value":1}
+- alan/v1/device/esp32-demo/telemetry/light JSON {"value":0.55}
+- alan/v1/device/esp32-demo/command/brightness JSON {"request_id":"...","value":0.4,"sent_at":...,"ttl_ms":1000}
+- alan/v1/device/esp32-demo/ack/brightness JSON {"request_id":"...","status":"applied"}
+- alan/v1/signal/rdk-x5/people is gateway-produced aggregate signal (gateway ACL currently does not grant third-party read; add explicit read-only observer ACL if required).
+Firmware MUST validate allowlisted commands and ranges, deduplicate request_id, reject stale commands, implement safe outputs on link loss, and acknowledge only after applying. QoS1 does not guarantee execution. Never use this demo for safety-critical loads.
+
+## Mapping
+Edit /etc/alan-gateway/config.json locally as admin and restart alan-gateway. Empty commands/mappings by default (safe read-only).
+Example commands: {"esp32-demo":{"brightness":[0,1]}}
+Example mappings: [{"source":"rdk-x5/people","transport":"rdk","input":[0,4],"target":"esp32-demo/brightness","output":[0,1]}]
+Input clips to range; target must be authorized and recently seen. Rule evaluates only on live signals, max 10 commands/s per target. UI shows rules; visual editing and persistent scene library are future work.
+RDK reads /interaction over 127.0.0.1:8080, only aggregate people/hands if active and fresh. The gateway does not start/change inference modes. No camera frames or identity data forwarded.
+OSC: set osc_bind to 0.0.0.0 and osc_allowed_ips to explicit trusted sender IPs; UDP has no authentication, only use on isolated LAN, do not map untrusted inputs to physical commands. Send /alan/in/td/knob float; output targets configured e.g. [{"host":"MAC_LAN_IP","port":9001}]. Gateway sends /alan/out/DEVICE/SIGNAL. TouchDesigner OSC In CHOP on 9001; OSC Out CHOP sends to RDK UDP 9000.
+Browser connects WSS /ws, sends web_token as first text frame, receives ready and snapshots, may send {"type":"command","device":"esp32-demo","signal":"brightness","value":0.5}.
+Discovery: Avahi advertises gateway; MQTT devices discovered by live telemetry, not automatic password provisioning. Manually browse IP if mDNS unavailable. Web connection currently manual reconnect, not automatic.
+## Checks
+    cd hardware_gateway
+    python3 -m unittest -v test_bus
+    python3 -m py_compile bus.py gateway.py
+    bash -n install.sh
+Real broker, OSC, iPhone certificate, boot/reboot, resource impact, and ESP firmware verification still required. The browser shows broker availability and source freshness separately; acknowledgements are device-reported, not independently measured.
+## Disable/rollback
+    sudo systemctl disable --now alan-gateway alan-mqtt
+Remove the optional /etc/avahi/services/alan-gateway.service advertisement if no longer used. Existing vision/ESP services untouched. Preserve config and CA securely; initial installer refuses overwrite, do not blindly remove existing directories. No public exposure or remote deployment without separate security review.
