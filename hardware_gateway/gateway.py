@@ -14,6 +14,7 @@ from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_server import AsyncIOOSCUDPServer
 from pythonosc.udp_client import SimpleUDPClient
 from bus import Bus, name
+from diagnostics import snapshot as host_snapshot
 
 LOG = logging.getLogger("alan-gateway")
 BASE = Path(__file__).resolve().parent
@@ -37,6 +38,7 @@ class Gateway:
         if len(self.token) < 32:
             raise ValueError("web token too short")
         self.last_login = []
+        self.host = {}
 
     def on_connect(self, client, userdata, flags, reason_code, properties):
         if not reason_code.is_failure:
@@ -122,6 +124,15 @@ class Gateway:
                         raise
                 await asyncio.sleep(.25)
 
+    async def diagnostics(self):
+        while True:
+            try:
+                self.host = await asyncio.to_thread(host_snapshot)
+            except Exception:
+                LOG.warning("host diagnostics unavailable")
+                self.host = {}
+            await asyncio.sleep(5)
+
     async def index(self, request):
         return web.FileResponse(BASE/"index.html",headers={"Cache-Control":"no-store"})
 
@@ -144,7 +155,7 @@ class Gateway:
             await ws.send_json({"type":"ready"})
             while not ws.closed:
                 snap = self.bus.snapshot()
-                snap.update(type="snapshot",broker=self.mqtt.is_connected(),rdk_source=self.source_ok)
+                snap.update(type="snapshot",broker=self.mqtt.is_connected(),rdk_source=self.source_ok,host=self.host)
                 await asyncio.wait_for(ws.send_json(snap),2)
                 try:
                     message = await ws.receive(timeout=.5)
@@ -186,12 +197,13 @@ class Gateway:
         runner = web.AppRunner(app)
         await runner.setup()
         await web.TCPSite(runner,"0.0.0.0",8780,ssl_context=tls).start()
-        task = asyncio.create_task(self.source())
+        tasks = [asyncio.create_task(self.source()), asyncio.create_task(self.diagnostics())]
         try:
             await asyncio.Event().wait()
         finally:
-            task.cancel()
-            await asyncio.gather(task,return_exceptions=True)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks,return_exceptions=True)
             await runner.cleanup()
             transport.close()
             self.mqtt.disconnect()

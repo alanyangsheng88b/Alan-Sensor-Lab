@@ -23,6 +23,7 @@ class Bus:
         self.devices = {}
         self.last_command = {}
         self.acks = {}
+        self.pending = {}
         self.sequence = 0
         self.instance = uuid.uuid4().hex
 
@@ -54,7 +55,13 @@ class Bus:
         if now - self.last_command.get(key, -100) < .1:
             raise ValueError("command rate limited")
         self.last_command[key] = now
-        return {"request_id":uuid.uuid4().hex, "value":value,"sent_at":time.time(),"ttl_ms":1000}
+        # Track only the latest request per allowed channel; expire late acknowledgements.
+        self.pending = {k:v for k,v in self.pending.items() if v[1] >= now}
+        if key not in self.pending and len(self.pending) >= 1024:
+            raise ValueError("pending registry full")
+        request_id = uuid.uuid4().hex
+        self.pending[key] = (request_id, now + 10)
+        return {"request_id":request_id, "value":value,"sent_at":time.time(),"ttl_ms":1000}
 
     def mapped(self, item):
         if item["retained"]:
@@ -86,6 +93,10 @@ class Bus:
         key = (device,signal)
         if key not in self.acks and len(self.acks) >= 1024:
             raise ValueError("ack registry full")
+        pending = self.pending.get(key)
+        if pending is None or pending[0] != request_id or pending[1] < time.monotonic():
+            raise ValueError("unmatched or expired ack")
+        del self.pending[key]
         self.acks[key] = {"device":device,"signal":signal,"request_id":request_id,"status":status,"timestamp":time.time()}
 
     def snapshot(self):

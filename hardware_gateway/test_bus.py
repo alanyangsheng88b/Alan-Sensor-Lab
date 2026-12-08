@@ -36,5 +36,16 @@ class TestBus(unittest.TestCase):
         self.bus.ack("esp","brightness",{"request_id":p["request_id"],"status":"applied"})
         self.assertEqual(self.bus.snapshot()["acks"][0]["request_id"],p["request_id"])
 
+    def test_ack_rejects_unsolicited_duplicate_and_wrong_channel(self):
+        self.bus.ingest("esp","heartbeat",1,"mqtt")
+        p=self.bus.command("esp","brightness",.4)
+        with self.assertRaises(ValueError):
+            self.bus.ack("esp","brightness",{"request_id":"0"*32,"status":"applied"})
+        with self.assertRaises(ValueError):
+            self.bus.ack("esp","motor",{"request_id":p["request_id"],"status":"applied"})
+        self.bus.ack("esp","brightness",{"request_id":p["request_id"],"status":"applied"})
+        with self.assertRaises(ValueError):
+            self.bus.ack("esp","brightness",{"request_id":p["request_id"],"status":"applied"})
+
 if __name__=="__main__":
     unittest.main()

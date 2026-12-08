@@ -16,7 +16,7 @@ for port in 18883 8883 8780 9000; do
 done
 getent passwd alan-gateway >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin alan-gateway
 install -d -m 0755 /opt/alan-gateway
-install -m 0644 gateway.py bus.py requirements.txt index.html /opt/alan-gateway/
+install -m 0644 gateway.py bus.py diagnostics.py requirements.txt index.html /opt/alan-gateway/
 python3 -m venv /opt/alan-gateway/.venv
 /opt/alan-gateway/.venv/bin/pip install -r /opt/alan-gateway/requirements.txt
 install -d -m 0750 -o root -g alan-gateway /etc/alan-gateway
