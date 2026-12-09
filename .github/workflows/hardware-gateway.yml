@@ -23,3 +23,17 @@ jobs:
       - run: python -c "from diagnostics import snapshot; d=snapshot(); assert d['sampled_at'] > 0 and isinstance(d['interfaces'], list)"
       - run: python -c "from pathlib import Path; Path('/tmp/alan-gateway-ui.js').write_text(Path('index.html').read_text().split('<script>')[1].split('</script>')[0])"
       - run: node --check /tmp/alan-gateway-ui.js
+
+  esp32-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: espressif/idf:v5.4.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: ESP32-S3 build-only acceptance
+        shell: bash
+        working-directory: firmware/alan-mqtt-node
+        run: |
+          . /opt/esp/idf/export.sh
+          idf.py set-target esp32s3
+          idf.py build

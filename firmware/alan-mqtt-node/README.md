@@ -1,0 +1,9 @@
+# Alan ESP32-S3 MQTTS node candidate
+
+Independent ESP-IDF 5.4.1 example; does not replace the existing SPACE-GROOVE/LVGL receiver. No GPIO outputs are enabled. Publishes actual uptime, Wi-Fi RSSI, heartbeat and a **software setpoint**. Commands update only that software state, then return a request-correlated ACK. The module supports a future locally reviewed hardware callback; do not connect motors, power loads or LEDs until pin mapping and electrical safety are verified.
+
+Build only: idf.py set-target esp32s3 && idf.py build. Do not flash an existing board before backing up the current firmware and NVS. Provision the device locally via the trusted NVS provisioning workflow, namespace alan_gateway, string keys ssid, wifi_psk, broker_uri, device_id, mqtt_password, ca_pem. The broker URI must be mqtts://<trusted-LAN-IP-or-DNS>:8883, CA is the Gateway public CA certificate, device_id is the MQTT username (e.g. esp32-demo). Never commit credentials, provisioning CSV, NVS image, private key or actual sdkconfig. NTP/internet is required for time sync in this example; no TLS bypass.
+
+On Gateway the local administrator must create that MQTT user and explicitly allow {"esp32-demo":{"setpoint":[0,1]}} in commands. MQTT topics match hardware_gateway/README.md. The example rejects retained, fragmented, malformed, stale and out-of-range commands, checks a bounded duplicate cache and calls a software safe-state reset on disconnect. QoS 1 ACK does not prove independent physical actuation. Device acceptance and flash remain separate from build CI.
+
+For existing firmware integration, move alan_node.c/.h into the reviewed APP component, add mqtt to its REQUIRES, reuse its Wi-Fi initialization and provide a worker task and trusted CA/time provisioning. Do not start a second Wi-Fi stack. No existing receiver code has been changed.
