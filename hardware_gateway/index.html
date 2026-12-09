@@ -87,7 +87,7 @@ async function pollPreview(epoch){
   if(!r.ok||r.headers.get('content-type')?.split(';')[0]!=='image/jpeg')throw Error('preview');
   const blob=await r.blob();if(blob.size>2000000||!blob.size)throw Error('size');
   if(epoch!==previewEpoch||!canPreview())return;
-  const url=URL.createObjectURL(blob);releasePreview();previewUrl=url;$('visionImage').src=url;$('visionImage').hidden=false;$('visionPlaceholder').hidden=true;
+  const url=URL.createObjectURL(blob);try{const probe=new Image();probe.src=url;await probe.decode();if(!probe.naturalWidth||!probe.naturalHeight)throw Error('decode');if(epoch!==previewEpoch||!canPreview()){URL.revokeObjectURL(url);return}}catch(e){URL.revokeObjectURL(url);throw e}releasePreview();previewUrl=url;$('visionImage').src=url;$('visionImage').hidden=false;$('visionPlaceholder').hidden=true;
   $('visionPreviewInfo').textContent=(visionMode==='raw'?'原始摄像头画面':'原推理服务的融合画面')+' · 已接收新 JPEG · 预览约2帧/秒';
  }catch(e){if(epoch===previewEpoch){releasePreview();$('visionPlaceholder').hidden=false;$('visionPlaceholder').textContent='暂无新鲜画面，请检查摄像头';$('visionPreviewInfo').textContent='预览暂不可用，自动重新检测；不会保留过期画面。'}}
  finally{clearTimeout(timer);if(previewAbort===ctrl)previewAbort=null;if(epoch===previewEpoch)previewTimer=setTimeout(()=>pollPreview(epoch),500)}
