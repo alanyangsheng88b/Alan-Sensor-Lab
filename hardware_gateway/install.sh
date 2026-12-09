@@ -4,7 +4,12 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
 [[ $EUID == 0 ]] || { echo '请在 RDK 以 sudo 运行'; exit 1; }
-IP="$(python3 -c 'import ipaddress,sys; print(ipaddress.IPv4Address(sys.argv[1]))' "${1:?传入 RDK 局域网 IPv4}")"
+IP="$(python3 -c 'import ipaddress,sys; a=ipaddress.IPv4Address(sys.argv[1]); allowed=any(a in ipaddress.IPv4Network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","169.254.0.0/16")); assert allowed, "LAN IPv4 required"; print(a)' "${1:?传入 RDK 局域网 IPv4}")"
+export IP
+command -v flock >/dev/null
+exec 9>/run/lock/alan-gateway-install.lock
+flock -n 9 || { echo 'Another installer is active'; exit 1; }
+ip -j -4 addr show | python3 -c 'import json,os,sys; assert any(x.get("local")==os.environ["IP"] for i in json.load(sys.stdin) for x in i.get("addr_info",[])), "IP is not assigned to this RDK"'
 HOST="$(hostname -s)"
 [[ "$HOST" =~ ^[a-zA-Z0-9-]+$ ]] || exit 1
 for command in mosquitto mosquitto_passwd openssl ss systemctl; do command -v "$command" >/dev/null || { echo "缺少 $command"; exit 1; }; done
@@ -14,11 +19,35 @@ done
 for port in 18883 8883 8780 9000; do
   [[ -z "$(ss -H -lntu "sport = :$port")" ]] || { echo "端口冲突: $port"; exit 1; }
 done
+# All managed paths were checked absent. Roll back only this transaction.
+units_touched=0
+avahi_created=0
+committed=0
+cleanup(){
+  rc=$?
+  trap - EXIT
+  if [[ $committed == 0 ]]; then
+    set +e
+    if [[ $units_touched == 1 ]]; then
+      systemctl disable --now alan-gateway.service alan-mqtt.service
+      rm -f /etc/systemd/system/alan-gateway.service /etc/systemd/system/alan-mqtt.service
+      systemctl daemon-reload
+    fi
+    if [[ $avahi_created == 1 ]]; then rm -f /etc/avahi/services/alan-gateway.service; fi
+    rm -rf -- /opt/alan-gateway /etc/alan-gateway /etc/alan-mqtt
+    echo 'Initial install rolled back; existing network/vision services unchanged' >&2
+    [[ $rc != 0 ]] || rc=1
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 getent passwd alan-gateway >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin alan-gateway
 install -d -m 0755 /opt/alan-gateway
 install -m 0644 gateway.py bus.py diagnostics.py requirements.txt index.html /opt/alan-gateway/
 python3 -m venv /opt/alan-gateway/.venv
-/opt/alan-gateway/.venv/bin/pip install -r /opt/alan-gateway/requirements.txt
+/opt/alan-gateway/.venv/bin/pip install --only-binary=:all: -r /opt/alan-gateway/requirements.txt
 install -d -m 0750 -o root -g alan-gateway /etc/alan-gateway
 install -d -m 0750 -o root -g mosquitto /etc/alan-mqtt
 install -d -m 0700 /etc/alan-gateway/ca
@@ -31,13 +60,16 @@ chmod 0640 /etc/alan-gateway/server.{key,crt}
 install -m 0644 /etc/alan-gateway/ca/ca.crt /etc/alan-gateway/alan-ca.crt
 install -g mosquitto -m 0640 /etc/alan-gateway/server.key /etc/alan-mqtt/server.key
 install -g mosquitto -m 0640 /etc/alan-gateway/server.crt /etc/alan-mqtt/server.crt
-install -g mosquitto -m 0640 deployment/mosquitto.conf deployment/acl /etc/alan-mqtt/
+install -g mosquitto -m 0640 deployment/acl /etc/alan-mqtt/
+sed "s/@LAN_IPV4@/$IP/g" deployment/mosquitto.conf >/etc/alan-mqtt/mosquitto.conf
+chgrp mosquitto /etc/alan-mqtt/mosquitto.conf
+chmod 0640 /etc/alan-mqtt/mosquitto.conf
 python3 - <<'PY'
-import json,secrets
+import json,secrets,os
 from pathlib import Path
 p=Path('/etc/alan-gateway/config.json')
 c=json.loads(Path('config.example.json').read_text())
-c.update(mqtt_password=secrets.token_hex(32),web_token=secrets.token_urlsafe(32))
+c.update(mqtt_password=secrets.token_hex(32),web_token=secrets.token_urlsafe(32),web_bind=os.environ['IP'])
 p.write_text(json.dumps(c,indent=2)+'\n')
 # Create a Mosquitto plaintext password file, then hash via mosquitto_passwd -U.
 Path('/etc/alan-mqtt/passwords').write_text('gateway:'+c['mqtt_password']+'\n')
@@ -47,8 +79,10 @@ chgrp mosquitto /etc/alan-mqtt/passwords
 chmod 0640 /etc/alan-mqtt/passwords
 chgrp alan-gateway /etc/alan-gateway/config.json
 chmod 0640 /etc/alan-gateway/config.json
+units_touched=1
 install -m 0644 deployment/alan-{gateway,mqtt}.service /etc/systemd/system/
-if [[ -d /etc/avahi/services ]]; then
+if [[ -d /etc/avahi/services && ! -e /etc/avahi/services/alan-gateway.service ]]; then
+  avahi_created=1
   cat >/etc/avahi/services/alan-gateway.service <<'XML'
 <?xml version="1.0" standalone='no'?>
 <!DOCTYPE service-group SYSTEM "avahi-service.dtd">
@@ -59,4 +93,24 @@ fi
 systemctl daemon-reload
 systemctl enable --now alan-mqtt.service alan-gateway.service
 systemctl is-active alan-mqtt.service alan-gateway.service
+# Verify TLS web response and broker TLS handshake using the new local CA.
+python3 - <<'PY'
+import os, ssl, socket, time, urllib.request
+ip=os.environ["IP"]
+ctx=ssl.create_default_context(cafile="/etc/alan-gateway/alan-ca.crt")
+opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=ctx))
+for attempt in range(20):
+    try:
+        with opener.open("https://"+ip+":8780/",timeout=2) as r:
+            assert r.status==200 and b"Alan Hardware Gateway" in r.read(65536)
+        with socket.create_connection((ip,8883),timeout=2) as sock:
+            with ctx.wrap_socket(sock,server_hostname=ip): pass
+        break
+    except (OSError,AssertionError):
+        if attempt==19: raise
+        time.sleep(1)
+PY
+systemctl is-active --quiet alan-mqtt.service
+systemctl is-active --quiet alan-gateway.service
+committed=1
 printf '\n访问 https://%s:8780 （先导入并信任 alan-ca.crt）\n证书: /etc/alan-gateway/alan-ca.crt\n令牌: sudo 查看 /etc/alan-gateway/config.json 中 web_token（不要公开）\n' "$IP"

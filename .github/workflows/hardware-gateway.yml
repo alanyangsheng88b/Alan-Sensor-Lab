@@ -17,7 +17,8 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m unittest -v test_bus
       - run: python -m py_compile bus.py gateway.py diagnostics.py
-      - run: python -c "import gateway"
+      - run: python -c "import gateway; assert gateway.lan_bind('192.168.1.5') == '192.168.1.5'"
+      - run: python -m unittest -v test_lan_bind
       - run: bash -n install.sh
       - run: python -c "from diagnostics import snapshot; d=snapshot(); assert d['sampled_at'] > 0 and isinstance(d['interfaces'], list)"
       - run: python -c "from pathlib import Path; Path('/tmp/alan-gateway-ui.js').write_text(Path('index.html').read_text().split('<script>')[1].split('</script>')[0])"

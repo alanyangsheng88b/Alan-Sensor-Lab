@@ -1,6 +1,7 @@
 """RDK gateway: independent of camera/SSH; all bus state belongs to the asyncio loop."""
 import asyncio
 import json
+import ipaddress
 import logging
 import os
 from pathlib import Path
@@ -19,6 +20,13 @@ from diagnostics import snapshot as host_snapshot
 LOG = logging.getLogger("alan-gateway")
 BASE = Path(__file__).resolve().parent
 PREFIX = "alan/v1/device/"
+
+def lan_bind(value):
+    addr=ipaddress.IPv4Address(value)
+    networks=("127.0.0.0/8","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","169.254.0.0/16")
+    if not any(addr in ipaddress.IPv4Network(n) for n in networks):
+        raise ValueError("web_bind must be a specific private or loopback IPv4")
+    return str(addr)
 
 class Gateway:
     def __init__(self, cfg):
@@ -196,7 +204,8 @@ class Gateway:
         app.router.add_get("/ws",self.ws)
         runner = web.AppRunner(app)
         await runner.setup()
-        await web.TCPSite(runner,"0.0.0.0",8780,ssl_context=tls).start()
+        bind=lan_bind(self.cfg.get("web_bind","127.0.0.1"))
+        await web.TCPSite(runner,bind,8780,ssl_context=tls).start()
         tasks = [asyncio.create_task(self.source()), asyncio.create_task(self.diagnostics())]
         try:
             await asyncio.Event().wait()
