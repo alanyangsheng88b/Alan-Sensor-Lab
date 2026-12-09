@@ -26,6 +26,9 @@ for (const [engine, viewport, label] of cases) {
     await page.goto('https://gateway.test/');
     await page.locator('#overview').waitFor({state:'visible'});
     assert.equal(await page.locator('nav [data-tab]').count(),5,label);
+    assert.ok(await page.locator('#overview .metric-label svg').count()>=6);
+    assert.equal(await page.locator('#homeSession').isVisible(),false);
+    assert.ok(await page.locator('#quickAdmin').isVisible());
     for(const tab of ['home','devices','studio','connect','my']){
       const a=page.locator('[data-tab="'+tab+'"]');
       await a.click();
