@@ -1,14 +1,15 @@
 [Unit]
 Description=Alan Hardware Gateway
-After=network.target alan-mqtt.service
+After=network.target alan-mqtt.service alan-gateway-recover.service
+Requires=alan-gateway-recover.service
 Wants=alan-mqtt.service
 
 [Service]
 Type=simple
 User=alan-gateway
 Group=alan-gateway
-WorkingDirectory=/opt/alan-gateway
-ExecStart=/opt/alan-gateway/.venv/bin/python -u /opt/alan-gateway/gateway.py
+WorkingDirectory=/opt/alan-gateway/current
+ExecStart=/opt/alan-gateway/.venv/bin/python -u /opt/alan-gateway/current/gateway.py
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true

@@ -13,7 +13,7 @@ ip -j -4 addr show | python3 -c 'import json,os,sys; assert any(x.get("local")==
 HOST="$(hostname -s)"
 [[ "$HOST" =~ ^[a-zA-Z0-9-]+$ ]] || exit 1
 for command in mosquitto mosquitto_passwd openssl ss systemctl; do command -v "$command" >/dev/null || { echo "缺少 $command"; exit 1; }; done
-for path in /opt/alan-gateway /etc/alan-gateway /etc/alan-mqtt /etc/systemd/system/alan-gateway.service /etc/systemd/system/alan-mqtt.service; do
+for path in /opt/alan-gateway /etc/alan-gateway /etc/alan-mqtt /etc/systemd/system/alan-gateway.service /etc/systemd/system/alan-mqtt.service /etc/systemd/system/alan-gateway-recover.service; do
   [[ ! -e "$path" ]] || { echo "已有安装: $path"; exit 1; }
 done
 for port in 18883 8883 8780 9000; do
@@ -30,7 +30,8 @@ cleanup(){
     set +e
     if [[ $units_touched == 1 ]]; then
       systemctl disable --now alan-gateway.service alan-mqtt.service
-      rm -f /etc/systemd/system/alan-gateway.service /etc/systemd/system/alan-mqtt.service
+      systemctl stop alan-gateway-recover.service
+      rm -f /etc/systemd/system/alan-gateway.service /etc/systemd/system/alan-mqtt.service /etc/systemd/system/alan-gateway-recover.service
       systemctl daemon-reload
     fi
     if [[ $avahi_created == 1 ]]; then rm -f /etc/avahi/services/alan-gateway.service; fi
@@ -45,7 +46,12 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 getent passwd alan-gateway >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin alan-gateway
 install -d -m 0755 /opt/alan-gateway
-install -m 0644 gateway.py bus.py diagnostics.py requirements.txt index.html /opt/alan-gateway/
+install -m 0700 admin.py /opt/alan-gateway/admin.py
+install -d -m 0755 /opt/alan-gateway/.bootstrap
+install -m 0644 gateway.py bus.py diagnostics.py index.html /opt/alan-gateway/.bootstrap/
+/usr/bin/python3 -I /opt/alan-gateway/admin.py initialize /opt/alan-gateway/.bootstrap
+rm -rf -- /opt/alan-gateway/.bootstrap
+install -m 0644 requirements.txt /opt/alan-gateway/
 python3 -m venv /opt/alan-gateway/.venv
 /opt/alan-gateway/.venv/bin/pip install --only-binary=:all: -r /opt/alan-gateway/requirements.txt
 install -d -m 0750 -o root -g alan-gateway /etc/alan-gateway
@@ -80,7 +86,7 @@ chmod 0640 /etc/alan-mqtt/passwords
 chgrp alan-gateway /etc/alan-gateway/config.json
 chmod 0640 /etc/alan-gateway/config.json
 units_touched=1
-install -m 0644 deployment/alan-{gateway,mqtt}.service /etc/systemd/system/
+install -m 0644 deployment/alan-{gateway,mqtt,gateway-recover}.service /etc/systemd/system/
 if [[ -d /etc/avahi/services && ! -e /etc/avahi/services/alan-gateway.service ]]; then
   avahi_created=1
   cat >/etc/avahi/services/alan-gateway.service <<'XML'

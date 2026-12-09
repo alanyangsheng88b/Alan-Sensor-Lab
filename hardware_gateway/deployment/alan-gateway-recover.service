@@ -1,0 +1,12 @@
+[Unit]
+Description=Recover interrupted Alan Gateway code activation
+Before=alan-gateway.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/alan-gateway/admin.py recover
+RemainAfterExit=yes
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
