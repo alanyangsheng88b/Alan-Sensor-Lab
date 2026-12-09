@@ -113,6 +113,30 @@ try {
   await page.locator('[data-tab="studio"]').click();
   await page.waitForFunction(()=>document.getElementById('visionPeople').textContent==='1');
   assert.equal(await page.locator('#visionSkeleton line').count(),2);
+  assert.equal(await page.locator('#motionBodyCount').textContent(),'2 / 17');
+  assert.equal(await page.locator('#motionHandCount').textContent(),'2 / 21');
+  await page.locator('#motionFit').click();
+  assert.notEqual(await page.locator('#visionSkeleton').getAttribute('viewBox'),'0 0 640 480');
+  await page.locator('#motionFit').click();
+  await page.locator('#motionRotate').click();
+  assert.equal(await page.locator('#visionSkeleton').getAttribute('viewBox'),'0 0 480 640');
+  assert.equal(await page.locator('#visionSkeleton line').first().getAttribute('x1'),'460');
+  for(let i=0;i<3;i++)await page.locator('#motionRotate').click();
+  snapshot.vision.people[0].points[16]=[60,70];
+  snapshot.vision.sampled_at=Date.now()/1000;
+  liveSocket.send(JSON.stringify(snapshot));
+  await page.waitForFunction(()=>document.getElementById('motionBodyCount').textContent==='3 / 17');
+  assert.equal(await page.locator('#visionSkeleton circle').count(),4);
+  await page.locator('#motionIsolated').click();
+  assert.equal(await page.locator('#visionSkeleton circle').count(),5);
+  await page.locator('#motionIsolated').click();
+  // No new source data: local expiry must clear the displayed pose before socket watchdog.
+  await page.waitForFunction(()=>document.getElementById('motionBodyCount').textContent==='—',{},{timeout:6000});
+  assert.equal(await page.locator('#visionSkeleton line').count(),0);
+  snapshot.vision.sampled_at=Date.now()/1000;
+  liveSocket.send(JSON.stringify(snapshot));
+  await page.waitForFunction(()=>document.getElementById('visionPeople').textContent==='1');
+
   await page.locator('#visionMirror').click();
   assert.equal(await page.locator('#visionViewport').getAttribute('data-mirror'),'true');
   await page.locator('#visionFocus').click();
@@ -122,6 +146,7 @@ try {
   heartbeat=setInterval(()=>{if(liveSocket){snapshot.vision.sampled_at=Date.now()/1000;snapshot.host.sampled_at=Date.now()/1000;liveSocket.send(JSON.stringify(snapshot))}},350);
   await page.locator('#visionModeRaw').click();
   assert.equal(await page.locator('#visionModeRaw').getAttribute('aria-pressed'),'true');
+  assert.ok(!(await page.locator('#motionOptions').isVisible()));
   await page.waitForFunction(()=>document.getElementById('visionPreviewInfo').textContent.includes('已接收新 JPEG'));
   assert.ok(await page.locator('#visionImage').isVisible());
   await page.waitForFunction(()=>document.getElementById('visionImage').naturalWidth===8);
