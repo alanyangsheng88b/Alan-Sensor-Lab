@@ -441,19 +441,26 @@ class Gateway:
         if action in ("login","pair","admin-login"):
             mode=data.get("duration","week" if data.get("remember") is True else "session")
             if not isinstance(mode,str) or mode not in SESSION_TTLS: raise web.HTTPBadRequest()
+            notice=""
+            if action=="admin-login" and not self.auth.admin_hash:
+                return self.api_response({"error":"管理员密码尚未初始化，请联系设备所有者","code":"admin_not_configured"},403)
             if mode=="long" and not self.auth.persistent:
-                return self.api_response({"error":"长期登录需要持久化存储，请选择其他有效期"},503)
+                mode="session"
+                notice="已登录。本机未启用持久化存储，暂时仅保持本次会话。"
             if action=="login":
                 token=data.get("token")
                 ok=isinstance(token,str) and len(token)<=128 and secrets.compare_digest(token.encode(),self.token.encode())
             elif action=="admin-login": ok=self.auth.check_admin_secret(data.get("secret"))
             else: ok=self.auth.redeem(data.get("code"))
-            if not ok: return self.api_response({"error":"凭据无效或配对码已失效"},403)
+            if not ok:
+                message={"admin-login":"管理员密码不正确，请重新输入","login":"网关令牌不正确","pair":"配对码错误或已失效，请向管理员获取新配对码"}[action]
+                return self.api_response({"error":message,"code":"invalid_credentials"},403)
             role="admin" if action=="admin-login" else "operator"
             if role=="admin" and mode=="long" and not acceptable_new_password(data.get("secret")):
-                return self.api_response({"error":"初始或简单管理员密码不支持长期登录，请先登录并修改密码"},403)
+                mode="session"
+                notice="已登录。本次暂不记住；修改初始或简单密码后，重新登录即可长期记住。"
             raw,ttl=self.auth.issue(mode,sid,role=role)
-            r=self.api_response({"role":role})
+            r=self.api_response({"role":role,"duration":mode,"notice":notice})
             r.set_cookie(COOKIE,raw,secure=True,httponly=True,samesite="Strict",path="/",max_age=ttl if mode!="session" else None)
             return r
         if not sid: raise web.HTTPUnauthorized()
