@@ -18,7 +18,7 @@ jobs:
       - run: python -m unittest -v test_bus
       - run: python -m py_compile bus.py gateway.py diagnostics.py
       - run: python -c "import gateway; assert gateway.lan_bind('192.168.1.5') == '192.168.1.5'"
-      - run: python -m unittest -v test_lan_bind test_admin test_origin test_web_interfaces test_browser_auth test_studio_shell test_device_inventory test_camera_link
+      - run: python -m unittest -v test_lan_bind test_admin test_origin test_web_interfaces test_browser_auth test_studio_shell test_device_inventory test_camera_link test_vision_projection
       - run: python -m unittest discover -s integrations -p 'test_*.py'
       - run: node --test integrations/gateway-client.test.mjs
       - run: bash -n install.sh

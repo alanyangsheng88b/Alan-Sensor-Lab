@@ -44,6 +44,7 @@ for (const [engine, viewport, label] of cases) {
     assert.ok(!(await page.locator('#control').isVisible()));
     assert.ok(!(await page.locator('#devicesSection').isVisible()));
     assert.ok(!(await page.locator('#assetStudio').isVisible()));
+    assert.ok(!(await page.locator('#visionStudio').isVisible()));
     await page.locator('[data-tab="studio"]').click();
     assert.ok(await page.locator('#studioGate').isVisible());
     assert.ok(!(await page.locator('#routeEditor').isVisible()));
@@ -95,6 +96,18 @@ try {
   emitCamera('video_nodes',{...camera,path:'2-1',nodes:['video3']},camera,true);
   await page.waitForFunction(()=>document.getElementById('aiCheckText').textContent==='有新鲜 AI 数据');
   assert.ok((await page.locator('#cameraPath').textContent()).includes('2-1'));
+  snapshot.vision={state:'live',sampled_at:Date.now()/1000,model:'tros-body',count:1,fps:9.8,people:[{points:[[10,20],[15,25]]}],hands:[{points:[[30,40],[35,45]]}]};
+  liveSocket.send(JSON.stringify(snapshot));
+  await page.locator('[data-tab="studio"]').click();
+  await page.waitForFunction(()=>document.getElementById('visionPeople').textContent==='1');
+  assert.equal(await page.locator('#visionSkeleton line').count(),2);
+  snapshot.vision={state:'other_model',model:'yolov5',sampled_at:Date.now()/1000};snapshot.rdk_source=false;
+  liveSocket.send(JSON.stringify(snapshot));
+  await page.waitForFunction(()=>document.getElementById('visionState').textContent.includes('不是姿态模型'));
+  assert.equal(await page.locator('#visionSkeleton line').count(),0);
+  await page.locator('[data-tab="devices"]').click();
+  snapshot.rdk_source=false;
+
 
   assert.ok(await page.locator('#assetDetail').getByText('最大亮度值').isVisible());
   assert.equal(await page.locator('#assetDetail button').count(),0);

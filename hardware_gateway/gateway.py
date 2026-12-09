@@ -1,6 +1,7 @@
 """RDK gateway: independent of camera/SSH; all bus state belongs to the asyncio loop."""
 import asyncio
 import json
+import math
 import ipaddress
 import fcntl
 import socket
@@ -28,6 +29,53 @@ from diagnostics import snapshot as host_snapshot
 LOG = logging.getLogger("alan-gateway")
 BASE = Path(__file__).resolve().parent
 PREFIX = "alan/v1/device/"
+
+
+def vision_projection(status, meta, now=None):
+    """Bounded, authenticated projection of the existing loopback vision service.
+    No images, names, identity profiles, raw payloads, or user-controlled URLs.
+    Coordinates follow the existing 640x480 TROS capture pipeline.
+    """
+    now=time.time() if now is None else now
+    def num(v,lo,hi):
+        return v if type(v) in (int,float) and math.isfinite(v) and lo<=v<=hi else None
+    model=status.get("model")
+    if model not in ("tros-body","yolov5","yolov8","yolov10","yolov8-seg"):
+        model="unknown"
+    stamp=num(meta.get("updated_at"),0,now)
+    frame_age=num(status.get("frame_age_s"),0,86400)
+    capture_age=num(status.get("capture_age_s"),0,86400)
+    fresh=model=="tros-body" and meta.get("active") is True and not meta.get("stale") and stamp is not None and now-stamp<=1
+    result={"sampled_at":now,"model":model,"state":"live" if fresh else "other_model" if model not in ("tros-body","unknown") else "stale",
+            "fps":num(status.get("fps"),0,1000),"bpu_ms":num(status.get("bpu_ms"),0,60000),
+            "processing_ms":num(status.get("processing_ms"),0,60000),"capture_age_s":capture_age,"frame_age_s":frame_age,
+            "capture_id":num(status.get("capture_id"),0,1e12),"source_frame":num(meta.get("source_frame"),0,1e12) if fresh else None,
+            "count":num(meta.get("count"),0,128) if fresh else None,"people":[],"hands":[],"width":640,"height":480}
+    if not fresh:
+        return result
+    def points(item,limit):
+        xy=item.get("keypoints")
+        scores=item.get("keypoint_confidence")
+        if not isinstance(xy,list): return []
+        if not isinstance(scores,list): scores=[]
+        out=[]
+        for i,p in enumerate(xy[:limit]):
+            if not isinstance(p,(list,tuple)) or len(p)<2:
+                out.append(None); continue
+            x,y=num(p[0],0,639.999),num(p[1],0,479.999)
+            c=num(scores[i],0,1) if i<len(scores) else None
+            out.append([round(x,2),round(y,2),c] if x is not None and y is not None and (c is None or c>=.35) else None)
+        return out
+    for key,limit,cap in (("persons",17,8),("hands",21,16)):
+        items=meta.get(key)
+        if not isinstance(items,list): continue
+        dest="people" if key=="persons" else "hands"
+        for item in items[:cap]:
+            if not isinstance(item,dict): continue
+            pts=points(item,limit)
+            if any(p is not None for p in pts):
+                result[dest].append({"points":pts})
+    return result
 
 def lan_bind(value):
     addr=ipaddress.IPv4Address(value)
@@ -288,6 +336,7 @@ class Gateway:
         self.mqtt.on_message = self.on_message
         self.osc_out = [SimpleUDPClient(x["host"],x["port"]) for x in cfg.get("osc_targets",[])]
         self.source_ok = False
+        self.vision = {"state":"unavailable"}
         self.loop = None
         self.peers = 0
         self.token = cfg["web_token"]
@@ -360,25 +409,34 @@ class Gateway:
             return
 
     async def source(self):
-        # Read only aggregate values from existing loopback service, no camera ownership.
+        # Reuse fixed local producer; never opens a camera or changes its model.
         async with ClientSession(timeout=ClientTimeout(total=.7)) as session:
+            async def get(path):
+                async with session.get("http://127.0.0.1:8080"+path,allow_redirects=False) as r:
+                    if r.status != 200: raise ValueError("source unavailable")
+                    raw=await r.content.read(1_000_001)
+                    if len(raw)>1_000_000: raise ValueError("large response")
+                    obj=json.loads(raw)
+                    if not isinstance(obj,dict): raise ValueError("bad response")
+                    return obj
+            status={}
+            status_at=0
             while True:
-                self.source_ok = False
                 try:
-                    async with session.get("http://127.0.0.1:8080/interaction") as r:
-                        r.raise_for_status()
-                        raw = await r.content.read(1_000_001)
-                        if len(raw)>1_000_000:
-                            raise ValueError("large response")
-                        data = json.loads(raw)
-                    if not data.get("active") or data.get("stale") or not 0 <= time.time()-data.get("updated_at",0) <= 1:
-                        raise ValueError("stale source")
-                    self.ingest("rdk-x5","people",data["count"],"rdk")
-                    self.ingest("rdk-x5","hands",len(data.get("hands",[])),"rdk")
-                    self.source_ok = True
-                except (Exception,) as exc:
-                    if isinstance(exc, asyncio.CancelledError):
-                        raise
+                    if time.monotonic()-status_at>=1:
+                        status=await get("/status")
+                        status_at=time.monotonic()
+                    data=await get("/interaction")
+                    view=vision_projection(status,data)
+                    self.vision=view
+                    self.source_ok=view["state"]=="live" and view["count"] is not None
+                    if self.source_ok:
+                        self.ingest("rdk-x5","people",view["count"],"rdk")
+                        self.ingest("rdk-x5","hands",min(128,len(data["hands"])) if isinstance(data.get("hands"),list) else 0,"rdk")
+                except Exception:
+                    self.source_ok=False
+                    self.vision={"state":"unavailable","sampled_at":time.time()}
+                    status_at=0
                 await asyncio.sleep(.25)
 
     async def diagnostics(self):
@@ -425,7 +483,7 @@ class Gateway:
                 if not sid: raise web.HTTPUnauthorized()
                 if action=="snapshot":
                     snap=self.bus.snapshot()
-                    snap.update(broker=self.mqtt.is_connected(),rdk_source=self.source_ok,host=self.host)
+                    snap.update(broker=self.mqtt.is_connected(),rdk_source=self.source_ok,host=self.host,vision=self.vision)
                     return self.api_response(snap)
                 try:
                     items=self.bus.history_for(request.query.get("device"),request.query.get("signal"),int(request.query.get("limit","120")))
@@ -541,7 +599,7 @@ class Gateway:
                     await ws.close(code=1008,message=b"session expired")
                     break
                 snap = self.bus.snapshot()
-                snap.update(type="snapshot",broker=self.mqtt.is_connected(),rdk_source=self.source_ok,host=self.host)
+                snap.update(type="snapshot",broker=self.mqtt.is_connected(),rdk_source=self.source_ok,host=self.host,vision=self.vision)
                 await asyncio.wait_for(ws.send_json(snap),2)
                 try:
                     message = await ws.receive(timeout=.5)
