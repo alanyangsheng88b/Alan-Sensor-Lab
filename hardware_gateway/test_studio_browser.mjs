@@ -57,3 +57,40 @@ for (const [engine, viewport, label] of cases) {
     console.log('PASS '+label);
   } finally { await browser.close(); }
 }
+
+// Authorized synthetic device fixture: tests actual WebSocket receive and the existing
+// control path, not real hardware or server-side authentication.
+const browser=await chromium.launch();
+try {
+  const page=await browser.newPage({viewport:{width:393,height:852}});
+  const errors=[]; page.on('pageerror',e=>errors.push(e.message));
+  const now=Date.now()/1000;
+  const snapshot={type:'snapshot',broker:true,rdk_source:false,devices:[{device:'fixture-esp',transport:'mqtt',online:true,last_seen:now}],signals:[{device:'fixture-esp',signal:'level',transport:'mqtt',value:10,timestamp:now}],acks:[],commands:{'fixture-esp':{level:[0,100]}},mappings:[],runtime_mappings:[],host:{sampled_at:now,assets:[{id:'led:user',kind:'led',label:'fixture LED',origin:'leds',state:'detected',access:'read_only',values:{max_brightness:1},metrics:{brightness:{value:1,unit:''}},note:'read only'}],asset_history:[{timestamp:now,values:{'led:user/brightness':1}}]}};
+  let sent=null;
+  await page.routeWebSocket('wss://gateway.test/ws', ws=>{
+    ws.onMessage(msg=>{
+      if(msg==='session'){ws.send(JSON.stringify({type:'ready'}));ws.send(JSON.stringify(snapshot));return}
+      sent=JSON.parse(msg);
+      ws.send(JSON.stringify({type:'result',status:'queued',request_id:'fixture-request'}));
+    });
+  });
+  await page.route('https://gateway.test/**',async route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path==='/')return route.fulfill({contentType:'text/html',body:html});
+    if(path==='/api/status')return route.fulfill({json:{role:'admin',guest_enabled:true,admin_configured:true}});
+    return route.fulfill({status:403,json:{error:'fixture'}});
+  });
+  await page.goto('https://gateway.test/');
+  await page.locator('[data-tab="devices"]').click();
+  await page.locator('#assetGrid button').filter({hasText:'fixture LED'}).click();
+  assert.ok(await page.locator('#assetDetail').getByText('最大亮度值').isVisible());
+  assert.equal(await page.locator('#assetDetail button').count(),0);
+  await page.locator('#assetGrid button').filter({hasText:'fixture-esp'}).click();
+  await page.locator('#assetDetail').getByRole('button',{name:'进入授权控制'}).click();
+  await page.locator('#value').fill('37');
+  await page.locator('#send').click();
+  await page.waitForFunction(()=>document.getElementById('result').textContent.includes('已发送'));
+  assert.deepEqual(sent,{type:'command',device:'fixture-esp',signal:'level',value:37});
+  assert.equal(errors.length,0,errors.join('; '));
+  console.log('PASS authorized device studio fixture');
+} finally {await browser.close()}
