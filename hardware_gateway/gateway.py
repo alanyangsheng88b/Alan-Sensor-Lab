@@ -2,6 +2,7 @@
 import asyncio
 import json
 import ipaddress
+from urllib.parse import urlsplit
 import logging
 import os
 from pathlib import Path
@@ -27,6 +28,20 @@ def lan_bind(value):
     if not any(addr in ipaddress.IPv4Network(n) for n in networks):
         raise ValueError("web_bind must be a specific private or loopback IPv4")
     return str(addr)
+
+def origin_allowed(origin,host,approved):
+    if origin == "https://"+host:
+        return True
+    if not isinstance(origin,str) or not isinstance(approved,list) or len(approved)>8 or origin not in approved:
+        return False
+    try:
+        u=urlsplit(origin)
+        return (len(origin)<=256 and u.scheme=="https" and bool(u.hostname) and
+                u.username is None and u.password is None and not u.path and
+                not u.query and not u.fragment and "*" not in origin and
+                (u.port is None or 1<=u.port<=65535))
+    except ValueError:
+        return False
 
 class Gateway:
     def __init__(self, cfg):
@@ -145,7 +160,7 @@ class Gateway:
         return web.FileResponse(BASE/"index.html",headers={"Cache-Control":"no-store"})
 
     async def ws(self, request):
-        if request.headers.get("Origin") != "https://"+request.host:
+        if not origin_allowed(request.headers.get("Origin"),request.host,self.cfg.get("allowed_origins",[])):
             raise web.HTTPForbidden()
         now = time.monotonic()
         self.last_login = [t for t in self.last_login if now-t<60]
@@ -194,7 +209,7 @@ class Gateway:
         self.mqtt.loop_start()
         dispatcher = Dispatcher()
         dispatcher.set_default_handler(self.osc_input,needs_reply_address=True)
-        server = AsyncIOOSCUDPServer((self.cfg.get("osc_bind","127.0.0.1"),9000),dispatcher,self.loop)
+        server = AsyncIOOSCUDPServer((lan_bind(self.cfg.get("osc_bind","127.0.0.1")),9000),dispatcher,self.loop)
         transport, _ = await server.create_serve_endpoint()
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.minimum_version = ssl.TLSVersion.TLSv1_2

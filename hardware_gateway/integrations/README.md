@@ -1,0 +1,6 @@
+# Alan ecosystem integration
+
+- Browser AlanHarp/Alan3D: import AlanGatewayClient from gateway-client.mjs, connect using an explicitly chosen wss://RDK_LAN_HOST:8780/ws and token obtained locally, receive snapshot.signals and snapshot.devices, and call command(device,signal,value) only for configured channels. Never store token in source, URLs, cookies or localStorage. A disconnect callback receives null; do not reuse stale data. Hosted origins require a local exact allowlist and trusted CA, and browser LAN permission may block access.
+- TouchDesigner: OSC In CHOP on UDP 9001, add its explicit private Mac IP to osc_targets; OSC Out CHOP sends /alan/in/td/knob float to the explicit RDK LAN IP UDP 9000. Configure osc_bind to that specific RDK private address and osc_allowed_ips to the specific Mac address. OSC is unauthenticated; use trusted LAN only, never map an untrusted sender to physical outputs.
+- HoloCube / ESP32: use MQTT TLS on 8883 with independent device credentials and the Gateway CA. The new firmware/alan-mqtt-node example uses actual uptime/RSSI and a software setpoint, not a physical output. Existing receiver firmware remains unchanged.
+- No public management port, external relay, credential persistence or network configuration writes. This SDK is a candidate integration module, not proof of browser/mobile/TouchDesigner/HoloCube acceptance.

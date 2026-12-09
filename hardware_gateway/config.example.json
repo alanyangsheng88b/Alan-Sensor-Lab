@@ -8,5 +8,6 @@
   "osc_targets": [],
   "commands": {},
   "mappings": [],
-  "web_bind": "127.0.0.1"
+  "web_bind": "127.0.0.1",
+  "allowed_origins": []
 }
