@@ -202,3 +202,54 @@ class PasswordAPI(APITests):
             self.assertIsNone(self.g.auth.session(operator))
             self.assertEqual((await self.post("admin-login",{"secret":"old-admin"})).status,403)
             self.assertEqual((await self.post("admin-login",{"secret":"Strong-new-2026"})).status,200)
+
+class DurationTests(unittest.TestCase):
+    def test_modes_and_renewal(self):
+        from gateway import LONG_SESSION_TTL
+        with tempfile.TemporaryDirectory() as tmp:
+            path=str(Path(tmp)/"db")
+            a=BrowserAuth(secret_digest("Strong-admin-2026"),path)
+            with patch("gateway.time.time",return_value=1000000):
+                short,ttl=a.issue("session");self.assertEqual(ttl,28800)
+                week,ttl=a.issue("week");self.assertEqual(ttl,604800)
+                long,ttl=a.issue("long",role="admin");self.assertEqual(ttl,LONG_SESSION_TTL)
+                sid=a.session(long);self.assertFalse(a.renew_long(sid))
+            a.db.close()
+            b=BrowserAuth(secret_digest("Strong-admin-2026"),path)
+            with patch("gateway.time.time",return_value=1000000+10*86400):
+                self.assertIsNone(b.session(short));self.assertIsNone(b.session(week))
+                self.assertTrue(b.is_admin(b.session(long)))
+                self.assertTrue(b.renew_long(sid));self.assertFalse(b.renew_long(sid))
+            with patch("gateway.time.time",return_value=1000000+LONG_SESSION_TTL+86400):
+                self.assertEqual(b.session(long),sid)
+                b.revoke(sid);self.assertFalse(b.renew_long(sid));self.assertIsNone(b.session(long))
+            b.db.close()
+    def test_no_long_without_persistence(self):
+        a=BrowserAuth()
+        with self.assertRaises(ValueError):a.issue("long")
+        a.db.close()
+
+class DurationAPI(APITests):
+    async def test_duration_cookies_and_guards(self):
+        from gateway import LONG_SESSION_TTL
+        with tempfile.TemporaryDirectory() as tmp:
+            self.g.auth.db.close()
+            self.g.auth=BrowserAuth(secret_digest("Strong-admin-2026"),str(Path(tmp)/"db"))
+            self.assertEqual((await self.post("login",{"token":"x"*40,"duration":"invalid"})).status,400)
+            r=await self.post("login",{"token":"x"*40,"duration":"session"})
+            self.assertEqual(r.cookies[COOKIE]["max-age"],"")
+            r=await self.post("login",{"token":"x"*40,"duration":"week"})
+            self.assertEqual(r.cookies[COOKIE]["max-age"],"604800")
+            r=await self.post("admin-login",{"secret":"Strong-admin-2026","duration":"long"})
+            self.assertEqual(r.status,200)
+            c=r.cookies[COOKIE];self.assertEqual(c["max-age"],str(LONG_SESSION_TTL))
+            sid=self.g.auth.session(c.value)
+            self.g.auth.db.execute("UPDATE sessions SET expires=expires-172800 WHERE sid=?",(sid,))
+            self.g.auth.db.commit()
+            r=await self.client.get("/api/status",headers={"Cookie":COOKIE+"="+c.value})
+            self.assertEqual(r.cookies[COOKIE]["max-age"],str(LONG_SESSION_TTL))
+            self.g.auth.admin_hash=secret_digest("111111111111")
+            r=await self.post("admin-login",{"secret":"111111111111","duration":"long"})
+            self.assertEqual(r.status,403)
+            r=await self.post("admin-login",{"secret":"111111111111","duration":"week"})
+            self.assertEqual(r.status,200)

@@ -104,6 +104,8 @@ def origin_allowed(origin,host,approved):
         return False
 
 COOKIE="__Host-alan_session"
+LONG_SESSION_TTL=365*86400
+SESSION_TTLS={"session":8*3600,"week":7*86400,"long":LONG_SESSION_TTL}
 def secret_digest(value):
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
@@ -137,6 +139,7 @@ class BrowserAuth:
         self.db.execute("CREATE TABLE IF NOT EXISTS sessions (sid TEXT PRIMARY KEY, expires REAL NOT NULL)")
         # Separate table preserves V2.2's two-column sessions schema on rollback.
         self.db.execute("CREATE TABLE IF NOT EXISTS session_admins (sid TEXT PRIMARY KEY, key_id TEXT NOT NULL)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS long_sessions (sid TEXT PRIMARY KEY)")
         self.db.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS admin_password (anchor TEXT PRIMARY KEY, verifier TEXT NOT NULL)")
         if self.admin_anchor:
@@ -158,6 +161,7 @@ class BrowserAuth:
     def prune(self):
         self.db.execute("DELETE FROM sessions WHERE expires<=?",(time.time(),))
         self.db.execute("DELETE FROM session_admins WHERE sid NOT IN (SELECT sid FROM sessions)")
+        self.db.execute("DELETE FROM long_sessions WHERE sid NOT IN (SELECT sid FROM sessions)")
         self.db.commit()
         now=time.monotonic()
         self.elevated={k:v for k,v in self.elevated.items() if v>now}
@@ -168,27 +172,40 @@ class BrowserAuth:
         return sid if row and row[0]>time.time() else None
     def issue(self,remember,old=None,role="operator"):
         if role not in ("operator","admin"): raise ValueError("invalid session role")
+        mode=("week" if remember else "session") if type(remember) is bool else remember
+        if not isinstance(mode,str) or mode not in SESSION_TTLS: raise ValueError("invalid session duration")
+        if mode=="long" and not self.persistent: raise ValueError("long session requires persistent storage")
         self.prune()
         if old: self.revoke(old)
         if self.db.execute("SELECT count(*) FROM sessions").fetchone()[0]>=64:
             raise web.HTTPServiceUnavailable()
         raw=secrets.token_urlsafe(32)
-        ttl=7*86400 if remember else 8*3600
+        ttl=SESSION_TTLS[mode]
         sid=secret_digest(raw)
         self.db.execute("INSERT INTO sessions VALUES (?,?)",(sid,time.time()+ttl))
+        if mode=="long": self.db.execute("INSERT INTO long_sessions VALUES (?)",(sid,))
         if role=="admin" and self.admin_hash:
             self.db.execute("INSERT INTO session_admins VALUES (?,?)",(sid,secret_digest(self.admin_hash)))
         self.db.commit()
         return raw,ttl
+    def renew_long(self,sid):
+        # Refresh at most daily. The database never extends an expired or revoked session.
+        now=time.time()
+        row=self.db.execute("SELECT expires FROM sessions JOIN long_sessions USING(sid) WHERE sid=?",(sid,)).fetchone()
+        if not row or row[0]<=now or row[0]>now+LONG_SESSION_TTL-86400: return False
+        with self.db: self.db.execute("UPDATE sessions SET expires=? WHERE sid=?",(now+LONG_SESSION_TTL,sid))
+        return True
     def revoke(self,sid):
         if sid:
             self.db.execute("DELETE FROM sessions WHERE sid=?",(sid,))
             self.db.execute("DELETE FROM session_admins WHERE sid=?",(sid,))
+            self.db.execute("DELETE FROM long_sessions WHERE sid=?",(sid,))
             self.db.commit()
             self.elevated.pop(sid,None)
     def revoke_others(self,sid):
         self.db.execute("DELETE FROM sessions WHERE sid!=?",(sid,))
         self.db.execute("DELETE FROM session_admins WHERE sid!=?",(sid,))
+        self.db.execute("DELETE FROM long_sessions WHERE sid!=?",(sid,))
         self.db.commit()
         self.elevated={k:v for k,v in self.elevated.items() if k==sid}
         self.pair=None
@@ -211,6 +228,7 @@ class BrowserAuth:
             self.db.execute("INSERT INTO admin_password VALUES (?,?)",(secret_digest(self.admin_anchor),verifier))
             self.db.execute("DELETE FROM sessions")
             self.db.execute("DELETE FROM session_admins")
+            self.db.execute("DELETE FROM long_sessions")
         self.admin_hash=verifier
         self.elevated.clear()
         self.pair=None
@@ -406,9 +424,12 @@ class Gateway:
             if action!="status": raise web.HTTPNotFound()
             # Deliberate public projection: no host metrics, names, addresses, signals, or controls.
             guest=self.auth.guest_enabled()
-            return self.api_response({"role":"admin" if self.auth.is_admin(sid) else "operator" if sid else "guest",
+            r=self.api_response({"role":"admin" if self.auth.is_admin(sid) else "operator" if sid else "guest",
                 "guest_enabled":guest,"gateway_online":True,"broker_online":self.mqtt.is_connected() if guest else None,
                 "admin_configured":bool(self.auth.admin_hash) if sid else False,"persistent":self.auth.persistent if sid else False})
+            if sid and self.auth.renew_long(sid):
+                r.set_cookie(COOKIE,request.cookies[COOKIE],secure=True,httponly=True,samesite="Strict",path="/",max_age=LONG_SESSION_TTL)
+            return r
         if request.headers.get("Origin")!="https://"+request.host or request.content_type!="application/json":
             raise web.HTTPForbidden()
         try:
@@ -418,7 +439,10 @@ class Gateway:
         if action in ("login","pair","admin","admin-login","change-password"):
             if self.auth.limited(): return self.api_response({"error":"请稍后再试"},429)
         if action in ("login","pair","admin-login"):
-            remember=data.get("remember") is True
+            mode=data.get("duration","week" if data.get("remember") is True else "session")
+            if not isinstance(mode,str) or mode not in SESSION_TTLS: raise web.HTTPBadRequest()
+            if mode=="long" and not self.auth.persistent:
+                return self.api_response({"error":"长期登录需要持久化存储，请选择其他有效期"},503)
             if action=="login":
                 token=data.get("token")
                 ok=isinstance(token,str) and len(token)<=128 and secrets.compare_digest(token.encode(),self.token.encode())
@@ -426,9 +450,11 @@ class Gateway:
             else: ok=self.auth.redeem(data.get("code"))
             if not ok: return self.api_response({"error":"凭据无效或配对码已失效"},403)
             role="admin" if action=="admin-login" else "operator"
-            raw,ttl=self.auth.issue(remember,sid,role=role)
+            if role=="admin" and mode=="long" and not acceptable_new_password(data.get("secret")):
+                return self.api_response({"error":"初始或简单管理员密码不支持长期登录，请先登录并修改密码"},403)
+            raw,ttl=self.auth.issue(mode,sid,role=role)
             r=self.api_response({"role":role})
-            r.set_cookie(COOKIE,raw,secure=True,httponly=True,samesite="Strict",path="/",max_age=ttl if remember else None)
+            r.set_cookie(COOKIE,raw,secure=True,httponly=True,samesite="Strict",path="/",max_age=ttl if mode!="session" else None)
             return r
         if not sid: raise web.HTTPUnauthorized()
         if action=="logout":
