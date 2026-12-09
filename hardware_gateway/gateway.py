@@ -113,6 +113,8 @@ class BrowserAuth:
         self.admin_hash=admin_hash if re.fullmatch(r"[a-f0-9]{64}",admin_hash or "") else ""
         self.db=sqlite3.connect(db_path or ":memory:")
         self.db.execute("CREATE TABLE IF NOT EXISTS sessions (sid TEXT PRIMARY KEY, expires REAL NOT NULL)")
+        if "role" not in {row[1] for row in self.db.execute("PRAGMA table_info(sessions)")}:
+            self.db.execute("ALTER TABLE sessions ADD COLUMN role TEXT NOT NULL DEFAULT 'operator'")
         self.db.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
         self.db.commit()
         self.elevated={}
@@ -135,14 +137,15 @@ class BrowserAuth:
         sid=secret_digest(raw)
         row=self.db.execute("SELECT expires FROM sessions WHERE sid=?",(sid,)).fetchone()
         return sid if row and row[0]>time.time() else None
-    def issue(self,remember,old=None):
+    def issue(self,remember,old=None,role="operator"):
+        if role not in ("operator","admin"): raise ValueError("invalid session role")
         self.prune()
         if old: self.revoke(old)
         if self.db.execute("SELECT count(*) FROM sessions").fetchone()[0]>=64:
             raise web.HTTPServiceUnavailable()
         raw=secrets.token_urlsafe(32)
         ttl=7*86400 if remember else 8*3600
-        self.db.execute("INSERT INTO sessions VALUES (?,?)",(secret_digest(raw),time.time()+ttl))
+        self.db.execute("INSERT INTO sessions (sid,expires,role) VALUES (?,?,?)",(secret_digest(raw),time.time()+ttl,role))
         self.db.commit()
         return raw,ttl
     def revoke(self,sid):
@@ -156,9 +159,17 @@ class BrowserAuth:
         self.elevated={k:v for k,v in self.elevated.items() if k==sid}
         self.pair=None
     def is_admin(self,sid):
-        return bool(sid and self.elevated.get(sid,0)>time.monotonic())
+        if not sid: return False
+        row=self.db.execute("SELECT role,expires FROM sessions WHERE sid=?",(sid,)).fetchone()
+        return bool(row and row[1]>time.time() and (row[0]=="admin" or self.elevated.get(sid,0)>time.monotonic()))
+    def check_admin_secret(self,secret):
+        return bool(self.admin_hash and isinstance(secret,str) and len(secret)<=128 and secrets.compare_digest(secret_digest(secret),self.admin_hash))
+    def lock(self,sid):
+        self.elevated.pop(sid,None)
+        self.db.execute("UPDATE sessions SET role='operator' WHERE sid=?",(sid,))
+        self.db.commit()
     def elevate(self,sid,secret):
-        if not sid or not self.admin_hash or not isinstance(secret,str) or len(secret)>128 or not secrets.compare_digest(secret_digest(secret),self.admin_hash):
+        if not sid or not self.check_admin_secret(secret):
             return False
         self.prune()
         self.elevated[sid]=time.monotonic()+300
@@ -316,6 +327,21 @@ class Gateway:
     def api_response(self,data,status=200):
         return web.json_response(data,status=status,headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
 
+    def public_overview(self):
+        # Explicit projection; future telemetry, identifiers, secrets and camera data
+        # do not become public merely because another field is added to the bus.
+        h=self.host
+        now=time.time()
+        fresh=type(h.get("sampled_at")) in (float,int) and 0<=now-h["sampled_at"]<=20
+        host={}
+        if fresh:
+            host={"sampled_at":h["sampled_at"],"memory":{k:h.get("memory",{}).get(k) for k in ("MemAvailable","MemTotal")},
+                  "disk":{k:h.get("disk",{}).get(k) for k in ("free","total")},
+                  "uptime_s":h.get("uptime_s"),
+                  "thermal":[{"type":"主机温度","celsius":x["celsius"]} for x in h.get("thermal",[]) if type(x.get("celsius")) in (int,float)]}
+        devices=self.bus.snapshot()["devices"]
+        return {"host":host,"broker":self.mqtt.is_connected(),"rdk_source":self.source_ok,
+                "online_count":sum(bool(x.get("online")) for x in devices),"device_count":len(devices)}
     def browser_sid(self,request):
         return self.auth.session(request.cookies.get(COOKIE))
 
@@ -323,6 +349,9 @@ class Gateway:
         action=request.match_info["action"]
         sid=self.browser_sid(request)
         if request.method=="GET":
+            if action=="overview":
+                if not sid and not self.auth.guest_enabled(): raise web.HTTPForbidden()
+                return self.api_response(self.public_overview())
             if action!="status": raise web.HTTPNotFound()
             # Deliberate public projection: no host metrics, names, addresses, signals, or controls.
             guest=self.auth.guest_enabled()
@@ -335,17 +364,19 @@ class Gateway:
             data=await request.json()
             if not isinstance(data,dict): raise ValueError()
         except (ValueError,TypeError): raise web.HTTPBadRequest()
-        if action in ("login","pair","admin"):
+        if action in ("login","pair","admin","admin-login"):
             if self.auth.limited(): return self.api_response({"error":"请稍后再试"},429)
-        if action in ("login","pair"):
+        if action in ("login","pair","admin-login"):
             remember=data.get("remember") is True
             if action=="login":
                 token=data.get("token")
                 ok=isinstance(token,str) and len(token)<=128 and secrets.compare_digest(token.encode(),self.token.encode())
+            elif action=="admin-login": ok=self.auth.check_admin_secret(data.get("secret"))
             else: ok=self.auth.redeem(data.get("code"))
             if not ok: return self.api_response({"error":"凭据无效或配对码已失效"},403)
-            raw,ttl=self.auth.issue(remember,sid)
-            r=self.api_response({"role":"operator"})
+            role="admin" if action=="admin-login" else "operator"
+            raw,ttl=self.auth.issue(remember,sid,role=role)
+            r=self.api_response({"role":role})
             r.set_cookie(COOKIE,raw,secure=True,httponly=True,samesite="Strict",path="/",max_age=ttl if remember else None)
             return r
         if not sid: raise web.HTTPUnauthorized()
@@ -358,7 +389,7 @@ class Gateway:
             if not self.auth.elevate(sid,data.get("secret")): return self.api_response({"error":"管理员认证失败"},403)
             return self.api_response({"role":"admin","expires_in":300})
         if action=="lock":
-            self.auth.elevated.pop(sid,None)
+            self.auth.lock(sid)
             return self.api_response({"role":"operator"})
         if not self.auth.is_admin(sid): raise web.HTTPForbidden()
         if action=="create-pair":

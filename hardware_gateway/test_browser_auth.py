@@ -103,3 +103,41 @@ class APITests(unittest.IsolatedAsyncioTestCase):
         await ws.send_str("x"*40)
         self.assertEqual((await ws.receive_json())["type"],"ready")
         await ws.close()
+
+    async def test_guest_projection_and_direct_admin(self):
+        self.g.host={"sampled_at":__import__("time").time(),"memory":{"MemTotal":1024,"MemAvailable":512,"secret":"PRIVATE"},"disk":{"total":100,"free":20},"uptime_s":10,"thermal":[],"interfaces":[{"name":"PRIVATE"}],"kernel":"PRIVATE"}
+        self.g.bus.ingest("private-device","private-signal",1,"mqtt")
+        r=await self.client.get("/api/overview");data=await r.json()
+        self.assertEqual(r.status,200)
+        self.assertEqual(data["online_count"],1)
+        self.assertEqual(data["host"]["memory"]["MemAvailable"],512)
+        self.assertNotIn("PRIVATE",str(data))
+        self.assertNotIn("private-device",str(data))
+        self.assertNotIn("commands",data)
+        self.assertEqual((await self.post("admin-login",{"secret":"x"*40})).status,403)
+        r=await self.post("admin-login",{"secret":"separate-admin","remember":True})
+        self.assertEqual(r.status,200)
+        raw=r.cookies[COOKIE].value
+        self.assertTrue(self.g.auth.is_admin(self.g.auth.session(raw)))
+        self.assertEqual((await self.post("guest-setting",{"enabled":False},raw)).status,200)
+        self.assertEqual((await self.client.get("/api/overview")).status,403)
+        self.assertEqual((await self.post("lock",{},raw)).status,200)
+        self.assertEqual((await self.post("guest-setting",{"enabled":True},raw)).status,403)
+
+class DirectAdminPersistence(unittest.TestCase):
+    def test_migration_and_remembered_admin(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            p=str(Path(tmp)/"db")
+            db=sqlite3.connect(p)
+            db.execute("CREATE TABLE sessions (sid TEXT PRIMARY KEY, expires REAL NOT NULL)")
+            db.commit();db.close()
+            a=BrowserAuth(secret_digest("admin"),p)
+            raw,_=a.issue(True,role="admin")
+            a.db.close()
+            b=BrowserAuth(secret_digest("admin"),p)
+            sid=b.session(raw)
+            self.assertTrue(b.is_admin(sid))
+            b.lock(sid)
+            self.assertFalse(b.is_admin(sid))
+            b.db.close()
