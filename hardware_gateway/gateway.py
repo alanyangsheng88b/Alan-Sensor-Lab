@@ -10,6 +10,10 @@ import logging
 import os
 from pathlib import Path
 import secrets
+import hashlib
+import sqlite3
+import re
+from collections import deque
 import ssl
 import time
 
@@ -99,6 +103,99 @@ def origin_allowed(origin,host,approved):
     except ValueError:
         return False
 
+COOKIE="__Host-alan_session"
+def secret_digest(value):
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+class BrowserAuth:
+    """Local bounded session store. Only hashes of bearer secrets are stored."""
+    def __init__(self,admin_hash="",db_path=None):
+        self.admin_hash=admin_hash if re.fullmatch(r"[a-f0-9]{64}",admin_hash or "") else ""
+        self.db=sqlite3.connect(db_path or ":memory:")
+        self.db.execute("CREATE TABLE IF NOT EXISTS sessions (sid TEXT PRIMARY KEY, expires REAL NOT NULL)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+        self.db.commit()
+        self.elevated={}
+        self.pair=None
+        self.attempts=deque()
+        self.persistent=db_path is not None
+    def limited(self):
+        now=time.monotonic()
+        while self.attempts and self.attempts[0]<now-60: self.attempts.popleft()
+        if len(self.attempts)>=30: return True
+        self.attempts.append(now)
+        return False
+    def prune(self):
+        self.db.execute("DELETE FROM sessions WHERE expires<=?",(time.time(),))
+        self.db.commit()
+        now=time.monotonic()
+        self.elevated={k:v for k,v in self.elevated.items() if v>now}
+    def session(self,raw):
+        if not isinstance(raw,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",raw): return None
+        sid=secret_digest(raw)
+        row=self.db.execute("SELECT expires FROM sessions WHERE sid=?",(sid,)).fetchone()
+        return sid if row and row[0]>time.time() else None
+    def issue(self,remember,old=None):
+        self.prune()
+        if old: self.revoke(old)
+        if self.db.execute("SELECT count(*) FROM sessions").fetchone()[0]>=64:
+            raise web.HTTPServiceUnavailable()
+        raw=secrets.token_urlsafe(32)
+        ttl=7*86400 if remember else 8*3600
+        self.db.execute("INSERT INTO sessions VALUES (?,?)",(secret_digest(raw),time.time()+ttl))
+        self.db.commit()
+        return raw,ttl
+    def revoke(self,sid):
+        if sid:
+            self.db.execute("DELETE FROM sessions WHERE sid=?",(sid,))
+            self.db.commit()
+            self.elevated.pop(sid,None)
+    def revoke_others(self,sid):
+        self.db.execute("DELETE FROM sessions WHERE sid!=?",(sid,))
+        self.db.commit()
+        self.elevated={k:v for k,v in self.elevated.items() if k==sid}
+        self.pair=None
+    def is_admin(self,sid):
+        return bool(sid and self.elevated.get(sid,0)>time.monotonic())
+    def elevate(self,sid,secret):
+        if not sid or not self.admin_hash or not isinstance(secret,str) or len(secret)>128 or not secrets.compare_digest(secret_digest(secret),self.admin_hash):
+            return False
+        self.prune()
+        self.elevated[sid]=time.monotonic()+300
+        return True
+    def new_pair(self):
+        code=f"{secrets.randbelow(100_000_000):08d}"
+        self.pair=[secret_digest(code),time.monotonic()+180,5]
+        return code
+    def redeem(self,code):
+        p=self.pair
+        if not p or p[1]<=time.monotonic() or p[2]<=0:
+            self.pair=None
+            return False
+        p[2]-=1
+        if isinstance(code,str) and re.fullmatch(r"[0-9]{8}",code) and secrets.compare_digest(secret_digest(code),p[0]):
+            self.pair=None
+            return True
+        if p[2]<=0: self.pair=None
+        return False
+    def guest_enabled(self):
+        row=self.db.execute("SELECT value FROM settings WHERE key='guest_enabled'").fetchone()
+        return bool(row[0]) if row else True
+    def set_guest(self,value):
+        self.db.execute("INSERT OR REPLACE INTO settings VALUES ('guest_enabled',?)",(int(value),))
+        self.db.commit()
+
+def browser_auth():
+    # Optional systemd StateDirectory; existing installs without it remain memory-only.
+    state=os.environ.get("STATE_DIRECTORY")
+    db_path=None
+    if state:
+        if state!="/var/lib/alan-gateway-auth": raise ValueError("unexpected auth state directory")
+        db_path=str(Path(state)/"sessions.sqlite3")
+    key=Path("/etc/alan-gateway/admin-token.sha256")
+    admin_hash=key.read_text().strip() if key.exists() else ""
+    return BrowserAuth(admin_hash,db_path)
+
 class Gateway:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -118,6 +215,7 @@ class Gateway:
             raise ValueError("web token too short")
         self.last_login = []
         self.host = {}
+        self.auth = browser_auth()
 
     def on_connect(self, client, userdata, flags, reason_code, properties):
         if not reason_code.is_failure:
@@ -215,6 +313,68 @@ class Gateway:
     async def index(self, request):
         return web.FileResponse(BASE/"index.html",headers={"Cache-Control":"no-store"})
 
+    def api_response(self,data,status=200):
+        return web.json_response(data,status=status,headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
+
+    def browser_sid(self,request):
+        return self.auth.session(request.cookies.get(COOKIE))
+
+    async def api(self,request):
+        action=request.match_info["action"]
+        sid=self.browser_sid(request)
+        if request.method=="GET":
+            if action!="status": raise web.HTTPNotFound()
+            # Deliberate public projection: no host metrics, names, addresses, signals, or controls.
+            guest=self.auth.guest_enabled()
+            return self.api_response({"role":"admin" if self.auth.is_admin(sid) else "operator" if sid else "guest",
+                "guest_enabled":guest,"gateway_online":True,"broker_online":self.mqtt.is_connected() if guest else None,
+                "admin_configured":bool(self.auth.admin_hash) if sid else False,"persistent":self.auth.persistent if sid else False})
+        if request.headers.get("Origin")!="https://"+request.host or request.content_type!="application/json":
+            raise web.HTTPForbidden()
+        try:
+            data=await request.json()
+            if not isinstance(data,dict): raise ValueError()
+        except (ValueError,TypeError): raise web.HTTPBadRequest()
+        if action in ("login","pair","admin"):
+            if self.auth.limited(): return self.api_response({"error":"请稍后再试"},429)
+        if action in ("login","pair"):
+            remember=data.get("remember") is True
+            if action=="login":
+                token=data.get("token")
+                ok=isinstance(token,str) and len(token)<=128 and secrets.compare_digest(token.encode(),self.token.encode())
+            else: ok=self.auth.redeem(data.get("code"))
+            if not ok: return self.api_response({"error":"凭据无效或配对码已失效"},403)
+            raw,ttl=self.auth.issue(remember,sid)
+            r=self.api_response({"role":"operator"})
+            r.set_cookie(COOKIE,raw,secure=True,httponly=True,samesite="Strict",path="/",max_age=ttl if remember else None)
+            return r
+        if not sid: raise web.HTTPUnauthorized()
+        if action=="logout":
+            self.auth.revoke(sid)
+            r=self.api_response({"role":"guest"})
+            r.set_cookie(COOKIE,"",max_age=0,secure=True,httponly=True,samesite="Strict",path="/")
+            return r
+        if action=="admin":
+            if not self.auth.elevate(sid,data.get("secret")): return self.api_response({"error":"管理员认证失败"},403)
+            return self.api_response({"role":"admin","expires_in":300})
+        if action=="lock":
+            self.auth.elevated.pop(sid,None)
+            return self.api_response({"role":"operator"})
+        if not self.auth.is_admin(sid): raise web.HTTPForbidden()
+        if action=="create-pair":
+            return self.api_response({"code":self.auth.new_pair(),"expires_in":180})
+        if action=="cancel-pair":
+            self.auth.pair=None
+            return self.api_response({"ok":True})
+        if action=="revoke-others":
+            self.auth.revoke_others(sid)
+            return self.api_response({"ok":True})
+        if action=="guest-setting":
+            if type(data.get("enabled")) is not bool: raise web.HTTPBadRequest()
+            self.auth.set_guest(data["enabled"])
+            return self.api_response({"guest_enabled":self.auth.guest_enabled()})
+        raise web.HTTPNotFound()
+
     async def ws(self, request):
         if not origin_allowed(request.headers.get("Origin"),request.host,self.cfg.get("allowed_origins",[])):
             raise web.HTTPForbidden()
@@ -228,11 +388,18 @@ class Gateway:
         self.peers += 1
         try:
             first = await ws.receive(timeout=5)
-            if first.type != WSMsgType.TEXT or not secrets.compare_digest(first.data,self.token):
+            sid=None
+            if first.type == WSMsgType.TEXT and first.data=="session" and request.headers.get("Origin")=="https://"+request.host:
+                sid=self.browser_sid(request)
+            legacy=first.type==WSMsgType.TEXT and secrets.compare_digest(first.data.encode(),self.token.encode())
+            if not sid and not legacy:
                 await ws.close(code=1008,message=b"authentication failed")
                 return ws
             await ws.send_json({"type":"ready"})
             while not ws.closed:
+                if sid and self.browser_sid(request)!=sid:
+                    await ws.close(code=1008,message=b"session expired")
+                    break
                 snap = self.bus.snapshot()
                 snap.update(type="snapshot",broker=self.mqtt.is_connected(),rdk_source=self.source_ok,host=self.host)
                 await asyncio.wait_for(ws.send_json(snap),2)
@@ -241,6 +408,9 @@ class Gateway:
                 except asyncio.TimeoutError:
                     continue
                 if message.type != WSMsgType.TEXT:
+                    break
+                if sid and self.browser_sid(request)!=sid:
+                    await ws.close(code=1008,message=b"session expired")
                     break
                 try:
                     data = json.loads(message.data)
@@ -273,6 +443,8 @@ class Gateway:
         app = web.Application(client_max_size=8192)
         app.router.add_get("/",self.index)
         app.router.add_get("/ws",self.ws)
+        app.router.add_get("/api/{action}",self.api)
+        app.router.add_post("/api/{action}",self.api)
         runner = web.AppRunner(app)
         await runner.setup()
         sites={}
