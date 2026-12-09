@@ -87,6 +87,25 @@ class APITests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.g.auth.session(other))
         self.assertEqual((await self.post("logout",{},raw)).status,200)
         self.assertIsNone(self.g.auth.session(raw))
+    async def test_v25_rest_permissions(self):
+        self.g.bus.ingest("rdk-x5","hands",2,"rdk")
+        for path in ("/api/snapshot","/api/history?device=rdk-x5&signal=hands"):
+            self.assertEqual((await self.client.get(path)).status,401)
+        r=await self.post("login",{"token":"x"*40})
+        raw=r.cookies[COOKIE].value
+        headers={"Cookie":COOKIE+"="+raw}
+        r=await self.client.get("/api/history?device=rdk-x5&signal=hands",headers=headers)
+        self.assertEqual(r.status,200)
+        self.assertEqual((await r.json())["samples"][0]["value"],2)
+        self.assertEqual((await self.client.get("/api/snapshot",headers=headers)).status,200)
+        self.assertEqual((await self.client.get("/api/history?device=rdk-x5&signal=hands&limit=999",headers=headers)).status,400)
+        self.assertEqual((await self.post("runtime-mappings",{"rules":[]},raw)).status,403)
+        r=await self.post("admin-login",{"secret":"separate-admin"})
+        admin=r.cookies[COOKIE].value
+        self.assertEqual((await self.post("runtime-mappings",{"rules":[]},admin,origin="https://evil.example")).status,403)
+        self.assertEqual((await self.post("runtime-mappings",{"rules":[]},admin)).status,200)
+        self.assertEqual((await self.post("runtime-mappings",{"rules":[{}]},admin)).status,400)
+
     async def test_ws_cookie_and_legacy(self):
         r=await self.post("login",{"token":"x"*40})
         raw=r.cookies[COOKIE].value

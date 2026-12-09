@@ -11,7 +11,7 @@ class AlanClient:
         u=urllib.parse.urlsplit(endpoint)
         if u.scheme!="https" or not u.hostname or u.username or u.password or u.path not in ("","/") or u.query or u.fragment:
             raise ValueError("trusted HTTPS origin required")
-        if not isinstance(cookie,str) or not cookie or any(c in cookie for c in "\\r\\n"):
+        if not isinstance(cookie,str) or not cookie or any(c in cookie for c in "\r\n"):
             raise ValueError("session cookie header required")
         self.origin=endpoint.rstrip("/")
         self.cookie=cookie

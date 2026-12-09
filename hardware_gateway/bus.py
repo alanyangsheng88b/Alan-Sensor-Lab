@@ -126,7 +126,7 @@ class Bus:
             td, ts = map(name, target.split("/"))
             transport = rule["transport"]
             item = self.signals.get((sd, ss))
-            if transport not in ("rdk","osc") or not item or item["transport"] != transport or item["retained"]:
+            if transport not in ("rdk","osc") or not item or item["transport"] != transport or item["retained"] or not 0 <= time.time()-item["timestamp"] <= 15:
                 raise ValueError("select a known live RDK or OSC source")
             limits = self.config.get("commands", {}).get(td, {}).get(ts)
             if limits is None or target in occupied or sd == td:
