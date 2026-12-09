@@ -43,6 +43,7 @@ for (const [engine, viewport, label] of cases) {
     assert.ok(await page.locator('#deviceGate').isVisible());
     assert.ok(!(await page.locator('#control').isVisible()));
     assert.ok(!(await page.locator('#devicesSection').isVisible()));
+    assert.ok(!(await page.locator('#assetStudio').isVisible()));
     await page.locator('[data-tab="studio"]').click();
     assert.ok(await page.locator('#studioGate').isVisible());
     assert.ok(!(await page.locator('#routeEditor').isVisible()));
