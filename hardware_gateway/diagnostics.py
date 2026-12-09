@@ -4,6 +4,8 @@ import shutil
 import time
 import os
 import math
+import re
+import hashlib
 from collections import deque
 
 def read(path):
@@ -43,6 +45,7 @@ def snapshot():
         out["interfaces"].append({"name":p.name,"state":read(p/"operstate")})
     out["assets"] = inventory(out)
     out["asset_history"] = inventory_history(out["assets"],out["sampled_at"])
+    out["camera_link"] = _CAMERA.update(scan_usb_video(),out["sampled_at"])
     return out
 
 # Fixed, read-only Linux inventory. Never opens /dev nodes, scans buses or writes sysfs.
@@ -131,3 +134,108 @@ def inventory_history(assets, timestamp, history=None):
                 sample[asset["id"]+"/"+key]=value
     history.append({"timestamp":timestamp,"values":sample})
     return list(history)
+
+# USB physical port path is a Linux topology address, not a chassis port number.
+_USB_DEVICE = re.compile(r"\d+-\d+(?:\.\d+)*\Z")
+_USB_INTERFACE = re.compile(r"(\d+-\d+(?:\.\d+)*):\d+\.\d+\Z")
+
+def scan_usb_video(sysroot=Path("/sys")):
+    root=Path(sysroot)
+    try:
+        children=sorted((root/"bus/usb/devices").iterdir())
+        if len(children)>256:
+            return None
+    except OSError:
+        return None
+    uvc=set()
+    nodes={}
+    for p in children:
+        match=_USB_INTERFACE.fullmatch(p.name)
+        if match and (read(p/"bInterfaceClass") or "").lower()=="0e":
+            uvc.add(match.group(1))
+    try:
+        videos=sorted((root/"class/video4linux").iterdir())
+        if len(videos)>128:
+            return None
+    except FileNotFoundError:
+        videos=[]
+    except OSError:
+        return None
+    for p in videos:
+        if not re.fullmatch(r"video\d+",p.name):
+            continue
+        try:
+            address=next((q.name for q in p.resolve(strict=True).parents if _USB_DEVICE.fullmatch(q.name)),None)
+        except (OSError,RuntimeError):
+            continue
+        if address:
+            nodes.setdefault(address,[]).append(p.name)
+    items=[]
+    for p in children:
+        if not _USB_DEVICE.fullmatch(p.name) or p.name not in uvc|set(nodes):
+            continue
+        vid,pid=read(p/"idVendor"),read(p/"idProduct")
+        if not vid or not pid or not re.fullmatch(r"[0-9a-fA-F]{4}",vid) or not re.fullmatch(r"[0-9a-fA-F]{4}",pid):
+            continue
+        serial=read(p/"serial")
+        product=(read(p/"product") or "USB 视频设备")[:100]
+        identity=vid.lower()+":"+pid.lower()
+        # Keep raw serial and identity fingerprint inside this process only.
+        if serial:
+            identity+=":"+hashlib.sha256(serial.encode()).hexdigest()
+        items.append({"identity":identity,"has_serial":bool(serial),"path":p.name,"product":product,
+            "vid_pid":vid.lower()+":"+pid.lower(),"nodes":nodes.get(p.name,[])[:16],
+            "devnum":integer(p/"devnum"),"speed_mbps":read(p/"speed")})
+    return items
+
+class CameraTracker:
+    """Track one expected USB video device in this Gateway process.
+    Without a serial, only model-level correlation is possible.
+    Never pick a candidate when multiple devices are ambiguous.
+    """
+    def __init__(self):
+        self.expected=None
+        self.last=None
+        self.previous=None
+        self.events=deque(maxlen=24)
+    def update(self,items,timestamp):
+        current=None
+        state="unknown"
+        if items is not None:
+            if self.expected is None:
+                if len(items)==1:
+                    self.expected=items[0]["identity"]
+                else:
+                    state="waiting" if not items else "ambiguous"
+            if self.expected is not None:
+                matches=[x for x in items if x["identity"]==self.expected]
+                if len(matches)==1:
+                    current=matches[0]
+                    state="video_nodes" if current["nodes"] else "usb_only"
+                elif len(matches)>1:
+                    state="ambiguous"
+                else:
+                    state="disconnected"
+        def public(x):
+            return {k:x[k] for k in ("path","product","vid_pid","nodes","speed_mbps","has_serial")} if x else None
+        if current:
+            key=(state,current["path"],current["devnum"])
+        else:
+            key=(state,None,None)
+        if key!=self.previous:
+            event=state
+            if current and self.last:
+                if current["path"]!=self.last["path"]:
+                    event="port_changed"
+                elif current["devnum"]!=self.last["devnum"] or (self.previous and self.previous[0]=="disconnected"):
+                    event="reenumerated"
+            self.events.append({"state":event,"timestamp":timestamp,"path":current["path"] if current else (self.last["path"] if self.last else None)})
+            self.previous=key
+        if current:
+            self.last=current
+        return {"state":state,"current":public(current),"last":public(self.last),
+            "candidate_count":len(items) if items is not None else None,
+            "events":list(self.events),"sampled_at":timestamp,
+            "identity_scope":"serial" if self.last and self.last["has_serial"] else "model_only" if self.last else "unbound"}
+
+_CAMERA=CameraTracker()

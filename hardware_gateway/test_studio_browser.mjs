@@ -66,8 +66,9 @@ try {
   const errors=[]; page.on('pageerror',e=>errors.push(e.message));
   const now=Date.now()/1000;
   const snapshot={type:'snapshot',broker:true,rdk_source:false,devices:[{device:'fixture-esp',transport:'mqtt',online:true,last_seen:now}],signals:[{device:'fixture-esp',signal:'level',transport:'mqtt',value:10,timestamp:now}],acks:[],commands:{'fixture-esp':{level:[0,100]}},mappings:[],runtime_mappings:[],host:{sampled_at:now,assets:[{id:'led:user',kind:'led',label:'fixture LED',origin:'leds',state:'detected',access:'read_only',values:{max_brightness:1},metrics:{brightness:{value:1,unit:''}},note:'read only'}],asset_history:[{timestamp:now,values:{'led:user/brightness':1}}]}};
-  let sent=null;
+  let sent=null, liveSocket=null;
   await page.routeWebSocket('wss://gateway.test/ws', ws=>{
+    liveSocket=ws;
     ws.onMessage(msg=>{
       if(msg==='session'){ws.send(JSON.stringify({type:'ready'}));ws.send(JSON.stringify(snapshot));return}
       sent=JSON.parse(msg);
@@ -83,6 +84,18 @@ try {
   await page.goto('https://gateway.test/');
   await page.locator('[data-tab="devices"]').click();
   await page.locator('#assetGrid button').filter({hasText:'fixture LED'}).click();
+  const camera={path:'1-2',product:'C100 fixture',vid_pid:'abcd:1234',nodes:['video0','video1'],speed_mbps:'480',has_serial:false};
+  const emitCamera=(state,current,last,ai=false)=>{snapshot.host.camera_link={state,current,last,candidate_count:current?1:0,events:[],sampled_at:Date.now()/1000,identity_scope:'model_only'};snapshot.rdk_source=ai;liveSocket.send(JSON.stringify(snapshot))};
+  emitCamera('video_nodes',camera,camera);
+  await page.waitForFunction(()=>document.getElementById('usbCheckText').textContent==='已识别');
+  assert.equal(await page.locator('#videoCheckText').textContent(),'已枚举');
+  emitCamera('disconnected',null,camera);
+  await page.waitForFunction(()=>document.getElementById('usbCheckText').textContent==='已断开');
+  assert.ok((await page.locator('#cameraAdvice').textContent()).includes('重新插紧'));
+  emitCamera('video_nodes',{...camera,path:'2-1',nodes:['video3']},camera,true);
+  await page.waitForFunction(()=>document.getElementById('aiCheckText').textContent==='有新鲜 AI 数据');
+  assert.ok((await page.locator('#cameraPath').textContent()).includes('2-1'));
+
   assert.ok(await page.locator('#assetDetail').getByText('最大亮度值').isVisible());
   assert.equal(await page.locator('#assetDetail button').count(),0);
   await page.locator('#assetGrid button').filter({hasText:'fixture-esp'}).click();
