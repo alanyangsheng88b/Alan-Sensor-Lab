@@ -51,3 +51,18 @@ jobs:
             firmware/alan-mqtt-node/build/partition_table/partition-table.bin
             firmware/alan-mqtt-node/build/flasher_args.json
             firmware/alan-mqtt-node/build/flash_args
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: hardware_gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: npx playwright install --with-deps chromium webkit
+      - run: node test_studio_browser.mjs
