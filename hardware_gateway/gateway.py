@@ -113,8 +113,8 @@ class BrowserAuth:
         self.admin_hash=admin_hash if re.fullmatch(r"[a-f0-9]{64}",admin_hash or "") else ""
         self.db=sqlite3.connect(db_path or ":memory:")
         self.db.execute("CREATE TABLE IF NOT EXISTS sessions (sid TEXT PRIMARY KEY, expires REAL NOT NULL)")
-        if "role" not in {row[1] for row in self.db.execute("PRAGMA table_info(sessions)")}:
-            self.db.execute("ALTER TABLE sessions ADD COLUMN role TEXT NOT NULL DEFAULT 'operator'")
+        # Separate table preserves V2.2's two-column sessions schema on rollback.
+        self.db.execute("CREATE TABLE IF NOT EXISTS session_admins (sid TEXT PRIMARY KEY, key_id TEXT NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
         self.db.commit()
         self.elevated={}
@@ -129,6 +129,7 @@ class BrowserAuth:
         return False
     def prune(self):
         self.db.execute("DELETE FROM sessions WHERE expires<=?",(time.time(),))
+        self.db.execute("DELETE FROM session_admins WHERE sid NOT IN (SELECT sid FROM sessions)")
         self.db.commit()
         now=time.monotonic()
         self.elevated={k:v for k,v in self.elevated.items() if v>now}
@@ -145,28 +146,35 @@ class BrowserAuth:
             raise web.HTTPServiceUnavailable()
         raw=secrets.token_urlsafe(32)
         ttl=7*86400 if remember else 8*3600
-        self.db.execute("INSERT INTO sessions (sid,expires,role) VALUES (?,?,?)",(secret_digest(raw),time.time()+ttl,role))
+        sid=secret_digest(raw)
+        self.db.execute("INSERT INTO sessions VALUES (?,?)",(sid,time.time()+ttl))
+        if role=="admin" and self.admin_hash:
+            self.db.execute("INSERT INTO session_admins VALUES (?,?)",(sid,secret_digest(self.admin_hash)))
         self.db.commit()
         return raw,ttl
     def revoke(self,sid):
         if sid:
             self.db.execute("DELETE FROM sessions WHERE sid=?",(sid,))
+            self.db.execute("DELETE FROM session_admins WHERE sid=?",(sid,))
             self.db.commit()
             self.elevated.pop(sid,None)
     def revoke_others(self,sid):
         self.db.execute("DELETE FROM sessions WHERE sid!=?",(sid,))
+        self.db.execute("DELETE FROM session_admins WHERE sid!=?",(sid,))
         self.db.commit()
         self.elevated={k:v for k,v in self.elevated.items() if k==sid}
         self.pair=None
     def is_admin(self,sid):
         if not sid: return False
-        row=self.db.execute("SELECT role,expires FROM sessions WHERE sid=?",(sid,)).fetchone()
-        return bool(row and row[1]>time.time() and (row[0]=="admin" or self.elevated.get(sid,0)>time.monotonic()))
+        row=self.db.execute("SELECT expires FROM sessions WHERE sid=?",(sid,)).fetchone()
+        if not row or row[0]<=time.time(): return False
+        direct=self.db.execute("SELECT key_id FROM session_admins WHERE sid=?",(sid,)).fetchone()
+        return bool((direct and self.admin_hash and secrets.compare_digest(direct[0],secret_digest(self.admin_hash))) or self.elevated.get(sid,0)>time.monotonic())
     def check_admin_secret(self,secret):
         return bool(self.admin_hash and isinstance(secret,str) and len(secret)<=128 and secrets.compare_digest(secret_digest(secret),self.admin_hash))
     def lock(self,sid):
         self.elevated.pop(sid,None)
-        self.db.execute("UPDATE sessions SET role='operator' WHERE sid=?",(sid,))
+        self.db.execute("DELETE FROM session_admins WHERE sid=?",(sid,))
         self.db.commit()
     def elevate(self,sid,secret):
         if not sid or not self.check_admin_secret(secret):
