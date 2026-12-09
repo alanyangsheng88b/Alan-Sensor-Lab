@@ -2,6 +2,9 @@
 import asyncio
 import json
 import ipaddress
+import fcntl
+import socket
+import struct
 from urllib.parse import urlsplit
 import logging
 import os
@@ -28,6 +31,59 @@ def lan_bind(value):
     if not any(addr in ipaddress.IPv4Network(n) for n in networks):
         raise ValueError("web_bind must be a specific private or loopback IPv4")
     return str(addr)
+
+def web_interfaces(cfg):
+    value=cfg.get("web_interfaces",[])
+    if not isinstance(value,list) or len(value)>2 or any(x not in ("wlan0","ap0") for x in value) or len(set(value))!=len(value):
+        raise ValueError("web_interfaces must contain only wlan0/ap0")
+    return value
+
+def interface_ipv4(interface):
+    # Read-only Linux ioctl; no privileged helper or network configuration writes.
+    if interface not in ("wlan0","ap0"):
+        raise ValueError("interface not allowed")
+    try:
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as s:
+            raw=fcntl.ioctl(s.fileno(),0x8915,struct.pack("256s",interface.encode()))
+        return socket.inet_ntoa(raw[20:24])
+    except OSError:
+        return None
+
+def desired_web_addresses(cfg,lookup=interface_ipv4):
+    interfaces=web_interfaces(cfg)
+    if not interfaces:
+        return {lan_bind(cfg.get("web_bind","127.0.0.1"))}
+    addresses=set()
+    for interface in interfaces:
+        value=lookup(interface)
+        if value:
+            try:
+                ip=lan_bind(value)
+                if not ipaddress.IPv4Address(ip).is_loopback: addresses.add(ip)
+            except ValueError:
+                continue
+    return addresses
+
+async def refresh_web_sites(runner,tls,cfg,sites,lookup=interface_ipv4):
+    desired=desired_web_addresses(cfg,lookup)
+    for ip in sorted(desired-set(sites)):
+        site=web.TCPSite(runner,ip,8780,ssl_context=tls)
+        try:
+            await site.start()
+        except OSError:
+            # aiohttp may register the site before binding; unregister on failure.
+            try: await site.stop()
+            except Exception: pass
+            LOG.warning("Web listener unavailable on selected interface")
+            continue
+        sites[ip]=site
+    for ip in set(sites)-desired:
+        await sites.pop(ip).stop()
+
+async def follow_web_interfaces(runner,tls,cfg,sites):
+    while True:
+        await asyncio.sleep(2)
+        await refresh_web_sites(runner,tls,cfg,sites)
 
 def origin_allowed(origin,host,approved):
     if origin == "https://"+host:
@@ -219,9 +275,16 @@ class Gateway:
         app.router.add_get("/ws",self.ws)
         runner = web.AppRunner(app)
         await runner.setup()
-        bind=lan_bind(self.cfg.get("web_bind","127.0.0.1"))
-        await web.TCPSite(runner,bind,8780,ssl_context=tls).start()
+        sites={}
+        if web_interfaces(self.cfg):
+            await refresh_web_sites(runner,tls,self.cfg,sites)
+            follow=asyncio.create_task(follow_web_interfaces(runner,tls,self.cfg,sites))
+        else:
+            bind=lan_bind(self.cfg.get("web_bind","127.0.0.1"))
+            await web.TCPSite(runner,bind,8780,ssl_context=tls).start()
+            follow=None
         tasks = [asyncio.create_task(self.source()), asyncio.create_task(self.diagnostics())]
+        if follow is not None: tasks.append(follow)
         try:
             await asyncio.Event().wait()
         finally:
