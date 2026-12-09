@@ -96,6 +96,7 @@ function chooseVisionMode(mode){if(mode!=='skeleton'&&role!=='admin')return;stop
 $('visionModeSkeleton').onclick=()=>chooseVisionMode('skeleton');$('visionModeRaw').onclick=()=>chooseVisionMode('raw');$('visionModeOverlay').onclick=()=>chooseVisionMode('overlay');
 $('visionMirror').onclick=()=>{visionMirror=!visionMirror;$('visionViewport').dataset.mirror=String(visionMirror);$('visionMirror').setAttribute('aria-pressed',String(visionMirror))};
 $('visionFocus').onclick=()=>focusVision(!visionFocused);
+$('visionImage').onerror=()=>{if(visionMode!=='skeleton'){releasePreview();$('visionPlaceholder').hidden=false;$('visionPlaceholder').textContent='图像解码失败，正在重新检测';}};
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&visionFocused)focusVision(false)});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)resetVisionView()});
 

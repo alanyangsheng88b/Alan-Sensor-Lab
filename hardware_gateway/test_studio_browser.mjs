@@ -62,12 +62,19 @@ for (const [engine, viewport, label] of cases) {
 // Authorized synthetic device fixture: tests actual WebSocket receive and the existing
 // control path, not real hardware or server-side authentication.
 const browser=await chromium.launch();
+let heartbeat=null;
 try {
   const page=await browser.newPage({viewport:{width:393,height:852}});
   const errors=[]; page.on('pageerror',e=>errors.push(e.message));
   const now=Date.now()/1000;
   const snapshot={type:'snapshot',broker:true,rdk_source:false,devices:[{device:'fixture-esp',transport:'mqtt',online:true,last_seen:now}],signals:[{device:'fixture-esp',signal:'level',transport:'mqtt',value:10,timestamp:now}],acks:[],commands:{'fixture-esp':{level:[0,100]}},mappings:[],runtime_mappings:[],host:{sampled_at:now,assets:[{id:'led:user',kind:'led',label:'fixture LED',origin:'leds',state:'detected',access:'read_only',values:{max_brightness:1},metrics:{brightness:{value:1,unit:''}},note:'read only'}],asset_history:[{timestamp:now,values:{'led:user/brightness':1}}]}};
-  let sent=null, liveSocket=null;
+  let sent=null, liveSocket=null, previewRequests=0, previewFailure=false;
+  // Encode a real JPEG with the browser's own encoder; no hand-written image bytes.
+  const jpeg=Buffer.from(await page.evaluate(()=>{
+    const canvas=document.createElement('canvas');canvas.width=8;canvas.height=8;
+    const ctx=canvas.getContext('2d');ctx.fillStyle='#234b64';ctx.fillRect(0,0,8,8);
+    return canvas.toDataURL('image/jpeg').split(',')[1];
+  }),'base64');
   await page.routeWebSocket('wss://gateway.test/ws', ws=>{
     liveSocket=ws;
     ws.onMessage(msg=>{
@@ -80,7 +87,11 @@ try {
     const path=new URL(route.request().url()).pathname;
     if(path==='/')return route.fulfill({contentType:'text/html',body:html});
     if(path==='/api/status')return route.fulfill({json:{role:'admin',guest_enabled:true,admin_configured:true}});
-    if(path==='/api/vision-preview')return route.fulfill({contentType:'image/jpeg',body:Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDyOiiiuw5D/9k=','base64')});
+    if(path==='/api/vision-preview'){
+      previewRequests++;
+      if(previewFailure)return route.fulfill({status:503,json:{error:'fixture stale frame'}});
+      return route.fulfill({contentType:'image/jpeg',body:jpeg});
+    }
     return route.fulfill({status:403,json:{error:'fixture'}});
   });
   await page.goto('https://gateway.test/');
@@ -107,6 +118,8 @@ try {
   await page.locator('#visionFocus').click();
   assert.ok(await page.locator('#visionStudio').evaluate(e=>e.classList.contains('vision-focus')));
   await page.locator('#visionFocus').click();
+  // Gateway normally broadcasts continuously; keep the fixture fresh while image requests run.
+  heartbeat=setInterval(()=>{if(liveSocket){snapshot.vision.sampled_at=Date.now()/1000;snapshot.host.sampled_at=Date.now()/1000;liveSocket.send(JSON.stringify(snapshot))}},350);
   await page.locator('#visionModeRaw').click();
   assert.equal(await page.locator('#visionModeRaw').getAttribute('aria-pressed'),'true');
   await page.waitForFunction(()=>document.getElementById('visionPreviewInfo').textContent.includes('已接收新 JPEG'));
@@ -114,8 +127,19 @@ try {
   await page.waitForFunction(()=>document.getElementById('visionImage').naturalWidth===8);
   await page.locator('#visionModeOverlay').click();
   await page.waitForFunction(()=>document.getElementById('visionPreviewInfo').textContent.includes('融合画面')&&document.getElementById('visionImage').naturalWidth===8);
-  await page.locator('#visionModeSkeleton').click();
+  previewFailure=true;
+  await page.waitForFunction(()=>document.getElementById('visionPlaceholder').textContent.includes('暂无新鲜画面')&&!document.getElementById('visionPlaceholder').hidden);
   assert.ok(!(await page.locator('#visionImage').isVisible()));
+  previewFailure=false;
+  await page.waitForFunction(()=>document.getElementById('visionImage').naturalWidth===8&&!document.getElementById('visionImage').hidden);
+  await page.locator('[data-tab="devices"]').click();
+  assert.ok(!(await page.locator('#visionImage').isVisible()));
+  const afterLeave=previewRequests;
+  await page.waitForTimeout(1100);
+  assert.equal(previewRequests,afterLeave,'preview must stop after leaving studio');
+  await page.locator('[data-tab="studio"]').click();
+  assert.equal(await page.locator('#visionModeSkeleton').getAttribute('aria-pressed'),'true');
+  clearInterval(heartbeat);heartbeat=null;
 
   snapshot.vision={state:'other_model',model:'yolov5',sampled_at:Date.now()/1000};snapshot.rdk_source=false;
   liveSocket.send(JSON.stringify(snapshot));
@@ -135,4 +159,4 @@ try {
   assert.deepEqual(sent,{type:'command',device:'fixture-esp',signal:'level',value:37});
   assert.equal(errors.length,0,errors.join('; '));
   console.log('PASS authorized device studio fixture');
-} finally {await browser.close()}
+} finally {if(heartbeat)clearInterval(heartbeat);await browser.close()}
