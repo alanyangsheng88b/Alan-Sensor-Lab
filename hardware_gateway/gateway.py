@@ -337,6 +337,8 @@ class Gateway:
         self.osc_out = [SimpleUDPClient(x["host"],x["port"]) for x in cfg.get("osc_targets",[])]
         self.source_ok = False
         self.vision = {"state":"unavailable"}
+        self.preview_busy = False
+        self.preview_last = -100.0
         self.loop = None
         self.peers = 0
         self.token = cfg["web_token"]
@@ -472,10 +474,55 @@ class Gateway:
     def browser_sid(self,request):
         return self.auth.session(request.cookies.get(COOKIE))
 
+    async def preview_jpeg(self, mode):
+        # Fixed existing producer only. Do not open /dev/video or proxy arbitrary URLs.
+        path = {"raw":"/raw.jpg","overlay":"/snapshot.jpg"}[mode]
+        async with ClientSession(timeout=ClientTimeout(total=2)) as session:
+            async with session.get("http://127.0.0.1:8080"+path,allow_redirects=False) as r:
+                if r.status != 200 or r.content_type != "image/jpeg":
+                    raise ValueError("preview unavailable")
+                if mode == "raw":
+                    age = time.monotonic()-float(r.headers.get("X-Capture-Monotonic","nan"))
+                else:
+                    age = float(r.headers.get("X-Capture-To-Send-Ms","nan"))/1000
+                if not math.isfinite(age) or not 0 <= age <= 2:
+                    raise ValueError("stale preview")
+                body = bytearray()
+                async for chunk in r.content.iter_chunked(65536):
+                    body.extend(chunk)
+                    if len(body)>2_000_000:
+                        raise ValueError("preview too large")
+                if len(body)<4 or body[:2]!=b"\xff\xd8" or body[-2:]!=b"\xff\xd9":
+                    raise ValueError("invalid jpeg")
+                return bytes(body)
+
     async def api(self,request):
         action=request.match_info["action"]
         sid=self.browser_sid(request)
         if request.method=="GET":
+            if action=="vision-preview":
+                if not sid: raise web.HTTPUnauthorized()
+                if not self.auth.is_admin(sid): raise web.HTTPForbidden()
+                mode=request.query.get("mode")
+                if mode not in ("raw","overlay"):
+                    return self.api_response({"error":"invalid preview mode"},400)
+                if self.preview_busy or time.monotonic()-self.preview_last<.4:
+                    return self.api_response({"error":"preview busy"},429)
+                self.preview_busy=True
+                self.preview_last=time.monotonic()
+                try:
+                    body=await self.preview_jpeg(mode)
+                    if self.browser_sid(request)!=sid or not self.auth.is_admin(sid):
+                        raise web.HTTPForbidden()
+                    return web.Response(body=body,content_type="image/jpeg",headers={
+                        "Cache-Control":"no-store, private, max-age=0","X-Content-Type-Options":"nosniff",
+                        "Cross-Origin-Resource-Policy":"same-origin"})
+                except web.HTTPException:
+                    raise
+                except Exception:
+                    return self.api_response({"error":"preview unavailable or stale"},503)
+                finally:
+                    self.preview_busy=False
             if action=="overview":
                 if not sid and not self.auth.guest_enabled(): raise web.HTTPForbidden()
                 return self.api_response(self.public_overview())

@@ -290,3 +290,22 @@ class DurationAPI(APITests):
         self.assertEqual(data["duration"],"session")
         self.assertTrue(data["notice"])
         self.assertEqual(r.cookies[COOKIE]["max-age"],"")
+
+class VisionPreviewPermissions(APITests):
+    async def test_preview_guard_and_no_store(self):
+        from unittest.mock import AsyncMock
+        p="/api/vision-preview?mode=raw"
+        self.assertEqual((await self.client.get(p)).status,401)
+        op=await self.post("login",{"token":"x"*40})
+        headers={"Cookie":COOKIE+"="+op.cookies[COOKIE].value}
+        self.assertEqual((await self.client.get(p,headers=headers)).status,403)
+        admin=await self.post("admin-login",{"secret":"separate-admin"})
+        headers={"Cookie":COOKIE+"="+admin.cookies[COOKIE].value}
+        self.assertEqual((await self.client.get("/api/vision-preview?mode=http://example.com",headers=headers)).status,400)
+        with patch.object(self.g,"preview_jpeg",new=AsyncMock(return_value=b"\xff\xd8\xff\xd9")) as fetch:
+            r=await self.client.get(p,headers=headers)
+            self.assertEqual(r.status,200)
+            self.assertEqual(await r.read(),b"\xff\xd8\xff\xd9")
+            self.assertIn("no-store",r.headers["Cache-Control"])
+            fetch.assert_awaited_once_with("raw")
+            self.assertEqual((await self.client.get(p,headers=headers)).status,429)

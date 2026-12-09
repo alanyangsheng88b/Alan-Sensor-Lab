@@ -80,6 +80,7 @@ try {
     const path=new URL(route.request().url()).pathname;
     if(path==='/')return route.fulfill({contentType:'text/html',body:html});
     if(path==='/api/status')return route.fulfill({json:{role:'admin',guest_enabled:true,admin_configured:true}});
+    if(path==='/api/vision-preview')return route.fulfill({contentType:'image/jpeg',body:Buffer.from([255,216,255,217])});
     return route.fulfill({status:403,json:{error:'fixture'}});
   });
   await page.goto('https://gateway.test/');
@@ -101,6 +102,20 @@ try {
   await page.locator('[data-tab="studio"]').click();
   await page.waitForFunction(()=>document.getElementById('visionPeople').textContent==='1');
   assert.equal(await page.locator('#visionSkeleton line').count(),2);
+  await page.locator('#visionMirror').click();
+  assert.equal(await page.locator('#visionViewport').getAttribute('data-mirror'),'true');
+  await page.locator('#visionFocus').click();
+  assert.ok(await page.locator('#visionStudio').evaluate(e=>e.classList.contains('vision-focus')));
+  await page.locator('#visionFocus').click();
+  await page.locator('#visionModeRaw').click();
+  assert.equal(await page.locator('#visionModeRaw').getAttribute('aria-pressed'),'true');
+  await page.waitForFunction(()=>document.getElementById('visionPreviewInfo').textContent.includes('已接收新 JPEG'));
+  assert.ok(await page.locator('#visionImage').isVisible());
+  await page.locator('#visionModeOverlay').click();
+  await page.waitForFunction(()=>document.getElementById('visionPreviewInfo').textContent.includes('融合画面'));
+  await page.locator('#visionModeSkeleton').click();
+  assert.ok(!(await page.locator('#visionImage').isVisible()));
+
   snapshot.vision={state:'other_model',model:'yolov5',sampled_at:Date.now()/1000};snapshot.rdk_source=false;
   liveSocket.send(JSON.stringify(snapshot));
   await page.waitForFunction(()=>document.getElementById('visionState').textContent.includes('不是姿态模型'));
