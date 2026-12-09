@@ -12,7 +12,7 @@ flock -n 9 || { echo 'Another installer is active'; exit 1; }
 ip -j -4 addr show | python3 -c 'import json,os,sys; assert any(x.get("local")==os.environ["IP"] for i in json.load(sys.stdin) for x in i.get("addr_info",[])), "IP is not assigned to this RDK"'
 HOST="$(hostname -s)"
 [[ "$HOST" =~ ^[a-zA-Z0-9-]+$ ]] || exit 1
-for command in mosquitto mosquitto_passwd openssl ss systemctl; do command -v "$command" >/dev/null || { echo "缺少 $command"; exit 1; }; done
+for command in mosquitto mosquitto_passwd openssl ss systemctl runuser; do command -v "$command" >/dev/null || { echo "缺少 $command"; exit 1; }; done
 for path in /opt/alan-gateway /etc/alan-gateway /etc/alan-mqtt /etc/systemd/system/alan-gateway.service /etc/systemd/system/alan-mqtt.service /etc/systemd/system/alan-gateway-recover.service; do
   [[ ! -e "$path" ]] || { echo "已有安装: $path"; exit 1; }
 done
@@ -29,6 +29,9 @@ cleanup(){
   if [[ $committed == 0 ]]; then
     set +e
     if [[ $units_touched == 1 ]]; then
+      for unit in alan-gateway.service alan-mqtt.service alan-gateway-recover.service; do
+        systemctl show "$unit" -p Result -p ExecMainCode -p ExecMainStatus --no-pager
+      done
       systemctl disable --now alan-gateway.service alan-mqtt.service
       systemctl stop alan-gateway-recover.service
       rm -f /etc/systemd/system/alan-gateway.service /etc/systemd/system/alan-mqtt.service /etc/systemd/system/alan-gateway-recover.service
@@ -52,8 +55,13 @@ install -m 0644 gateway.py bus.py diagnostics.py index.html /opt/alan-gateway/.b
 /usr/bin/python3 -I /opt/alan-gateway/admin.py initialize /opt/alan-gateway/.bootstrap
 rm -rf -- /opt/alan-gateway/.bootstrap
 install -m 0644 requirements.txt /opt/alan-gateway/
-python3 -m venv /opt/alan-gateway/.venv
-/opt/alan-gateway/.venv/bin/pip install --only-binary=:all: -r /opt/alan-gateway/requirements.txt
+# Code/dependencies must be readable by the dedicated non-root service account.
+# Keep the outer umask 077 for certificates, keys and credentials.
+(
+  umask 022
+  python3 -m venv /opt/alan-gateway/.venv
+  /opt/alan-gateway/.venv/bin/pip install --only-binary=:all: -r /opt/alan-gateway/requirements.txt
+)
 install -d -m 0750 -o root -g alan-gateway /etc/alan-gateway
 install -d -m 0750 -o root -g mosquitto /etc/alan-mqtt
 install -d -m 0700 /etc/alan-gateway/ca
@@ -85,6 +93,20 @@ chgrp mosquitto /etc/alan-mqtt/passwords
 chmod 0640 /etc/alan-mqtt/passwords
 chgrp alan-gateway /etc/alan-gateway/config.json
 chmod 0640 /etc/alan-gateway/config.json
+# Exercise the real interpreter, imports and TLS access with the service UID.
+(
+  cd /opt/alan-gateway/current
+  runuser -u alan-gateway -- /opt/alan-gateway/.venv/bin/python -B -c '
+import gateway, json, ssl
+from pathlib import Path
+cfg = json.loads(Path("/etc/alan-gateway/config.json").read_text())
+assert gateway.lan_bind(cfg["web_bind"]) == cfg["web_bind"]
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain("/etc/alan-gateway/server.crt", "/etc/alan-gateway/server.key")
+assert len(cfg["web_token"]) >= 32
+print("GATEWAY SERVICE UID PREFLIGHT PASSED")
+'
+)
 units_touched=1
 install -m 0644 deployment/alan-{gateway,mqtt,gateway-recover}.service /etc/systemd/system/
 if [[ -d /etc/avahi/services && ! -e /etc/avahi/services/alan-gateway.service ]]; then
