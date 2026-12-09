@@ -10,3 +10,6 @@ UMask=0077
 NoNewPrivileges=yes
 ProtectHome=yes
 PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/alan-gateway
+CapabilityBoundingSet=

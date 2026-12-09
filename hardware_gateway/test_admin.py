@@ -37,6 +37,21 @@ class AdminTests(unittest.TestCase):
         self.s.recover()
         self.assertEqual(self.s.current(),self.a)
         self.assertIsNone(self.s.state()["pending"])
+    def test_umask_077_still_allows_service_read(self):
+        old=os.umask(0o077)
+        try:
+            b=self.next()
+            self.assertEqual(self.s.releases.stat().st_mode & 0o777,0o755)
+            self.assertEqual((self.s.releases/b).stat().st_mode & 0o777,0o755)
+            self.assertEqual((self.s.releases/b/"gateway.py").stat().st_mode & 0o777,0o644)
+        finally: os.umask(old)
+    def test_recover_with_corrupt_candidate(self):
+        b=self.next(); state=self.s.state()
+        state["pending"]={"old":self.a,"candidate":b}
+        self.s.save(state); self.s.point(b)
+        (self.s.releases/b/"gateway.py").write_text("corrupt")
+        self.s.recover()
+        self.assertEqual(self.s.current(),self.a)
     def test_reject_tamper_symlink_and_arbitrary_service(self):
         b=self.next(); (self.s.releases/b/"gateway.py").write_text("changed")
         with self.assertRaises(ValueError): self.s.verify(b)

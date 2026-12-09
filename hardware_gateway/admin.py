@@ -48,6 +48,7 @@ class Store:
         self.secure(self.base,True)
         self.releases.mkdir(mode=0o755,exist_ok=True)
         self.secure(self.releases,True)
+        self.releases.chmod(0o755)
     def secure(self,p,directory=False):
         st=p.lstat()
         if st.st_uid!=self.owner or st.st_mode & 0o022 or (not stat.S_ISDIR(st.st_mode) if directory else not stat.S_ISREG(st.st_mode)):
@@ -79,7 +80,7 @@ class Store:
         if target.exists(): return self.verify(release)
         if len(list(self.releases.iterdir()))>=32: raise ValueError("release cache full")
         with tempfile.TemporaryDirectory(dir=self.releases,prefix=".stage-") as temp:
-            folder=Path(temp)/"code"; folder.mkdir(mode=0o755)
+            folder=Path(temp)/"code"; folder.mkdir(mode=0o755); folder.chmod(0o755)
             for name,data in dict(raw,**{"manifest.json":manifest}).items():
                 p=folder/name
                 with p.open("wb") as f: f.write(data); f.flush(); os.fsync(f.fileno())
@@ -99,11 +100,11 @@ class Store:
         obj=json.loads(self.read(self.statefile))
         if set(obj)!={"active","previous","pending"}: raise ValueError("bad state")
         self.verify(obj["active"])
-        if obj["previous"] is not None: self.verify(obj["previous"])
+        if obj["previous"] is not None and not ID.fullmatch(obj["previous"]): raise ValueError("invalid previous release ID")
         if obj["pending"] is not None:
             p=obj["pending"]
             if set(p)!={"old","candidate"} or p["old"]!=obj["active"]: raise ValueError("bad transaction")
-            self.verify(p["candidate"])
+            if not ID.fullmatch(p["candidate"]): raise ValueError("invalid candidate ID")
         return obj
     def save(self,obj):
         atomic(self.statefile,canonical(obj))
