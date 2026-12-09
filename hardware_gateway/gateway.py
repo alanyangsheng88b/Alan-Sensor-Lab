@@ -107,15 +107,43 @@ COOKIE="__Host-alan_session"
 def secret_digest(value):
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
+def valid_admin_verifier(value):
+    return isinstance(value,str) and bool(re.fullmatch(r"(?:[a-f0-9]{64}|scrypt\$[a-f0-9]{32}\$[a-f0-9]{64})",value))
+
+def password_verifier(password):
+    salt=secrets.token_bytes(16)
+    derived=hashlib.scrypt(password.encode("utf-8"),salt=salt,n=16384,r=8,p=1,dklen=32)
+    return "scrypt$"+salt.hex()+"$"+derived.hex()
+
+def verify_admin_password(password,verifier):
+    if not isinstance(password,str) or len(password)>128 or not valid_admin_verifier(verifier):
+        return False
+    if verifier.startswith("scrypt$"):
+        _,salt,expected=verifier.split("$")
+        actual=hashlib.scrypt(password.encode("utf-8"),salt=bytes.fromhex(salt),n=16384,r=8,p=1,dklen=32)
+        return secrets.compare_digest(actual,bytes.fromhex(expected))
+    return secrets.compare_digest(secret_digest(password),verifier)
+
+def acceptable_new_password(password):
+    return (isinstance(password,str) and 12<=len(password)<=128 and password==password.strip()
+            and len(set(password))>=5 and not password.isdecimal())
+
 class BrowserAuth:
     """Local bounded session store. Only hashes of bearer secrets are stored."""
     def __init__(self,admin_hash="",db_path=None):
-        self.admin_hash=admin_hash if re.fullmatch(r"[a-f0-9]{64}",admin_hash or "") else ""
+        self.admin_anchor=admin_hash if valid_admin_verifier(admin_hash) else ""
+        self.admin_hash=self.admin_anchor
         self.db=sqlite3.connect(db_path or ":memory:")
         self.db.execute("CREATE TABLE IF NOT EXISTS sessions (sid TEXT PRIMARY KEY, expires REAL NOT NULL)")
         # Separate table preserves V2.2's two-column sessions schema on rollback.
         self.db.execute("CREATE TABLE IF NOT EXISTS session_admins (sid TEXT PRIMARY KEY, key_id TEXT NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS admin_password (anchor TEXT PRIMARY KEY, verifier TEXT NOT NULL)")
+        if self.admin_anchor:
+            row=self.db.execute("SELECT verifier FROM admin_password WHERE anchor=?",(secret_digest(self.admin_anchor),)).fetchone()
+            if row:
+                if not valid_admin_verifier(row[0]): raise ValueError("invalid stored admin verifier")
+                self.admin_hash=row[0]
         self.db.commit()
         self.elevated={}
         self.pair=None
@@ -171,7 +199,22 @@ class BrowserAuth:
         direct=self.db.execute("SELECT key_id FROM session_admins WHERE sid=?",(sid,)).fetchone()
         return bool((direct and self.admin_hash and secrets.compare_digest(direct[0],secret_digest(self.admin_hash))) or self.elevated.get(sid,0)>time.monotonic())
     def check_admin_secret(self,secret):
-        return bool(self.admin_hash and isinstance(secret,str) and len(secret)<=128 and secrets.compare_digest(secret_digest(secret),self.admin_hash))
+        return verify_admin_password(secret,self.admin_hash)
+    def change_password(self,sid,current,new):
+        if not self.persistent or not self.admin_anchor or not self.is_admin(sid):
+            return False
+        if not acceptable_new_password(new) or not self.check_admin_secret(current) or self.check_admin_secret(new):
+            return False
+        verifier=password_verifier(new)
+        with self.db:
+            self.db.execute("DELETE FROM admin_password")
+            self.db.execute("INSERT INTO admin_password VALUES (?,?)",(secret_digest(self.admin_anchor),verifier))
+            self.db.execute("DELETE FROM sessions")
+            self.db.execute("DELETE FROM session_admins")
+        self.admin_hash=verifier
+        self.elevated.clear()
+        self.pair=None
+        return True
     def lock(self,sid):
         self.elevated.pop(sid,None)
         self.db.execute("DELETE FROM session_admins WHERE sid=?",(sid,))
@@ -372,7 +415,7 @@ class Gateway:
             data=await request.json()
             if not isinstance(data,dict): raise ValueError()
         except (ValueError,TypeError): raise web.HTTPBadRequest()
-        if action in ("login","pair","admin","admin-login"):
+        if action in ("login","pair","admin","admin-login","change-password"):
             if self.auth.limited(): return self.api_response({"error":"请稍后再试"},429)
         if action in ("login","pair","admin-login"):
             remember=data.get("remember") is True
@@ -400,6 +443,14 @@ class Gateway:
             self.auth.lock(sid)
             return self.api_response({"role":"operator"})
         if not self.auth.is_admin(sid): raise web.HTTPForbidden()
+        if action=="change-password":
+            if not self.auth.persistent:
+                return self.api_response({"error":"尚未启用持久化存储，请联系设备所有者"},503)
+            if not self.auth.change_password(sid,data.get("current"),data.get("new")):
+                return self.api_response({"error":"当前密码错误，或新密码不符合要求"},403)
+            r=self.api_response({"role":"guest","password_changed":True})
+            r.set_cookie(COOKIE,"",max_age=0,secure=True,httponly=True,samesite="Strict",path="/")
+            return r
         if action=="create-pair":
             return self.api_response({"code":self.auth.new_pair(),"expires_in":180})
         if action=="cancel-pair":

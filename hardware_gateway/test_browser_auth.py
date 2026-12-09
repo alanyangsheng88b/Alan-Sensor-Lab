@@ -147,3 +147,58 @@ class DirectAdminPersistence(unittest.TestCase):
             b.lock(sid)
             self.assertFalse(b.is_admin(sid))
             b.db.close()
+
+class PasswordTests(unittest.TestCase):
+    def test_change_password_persistence_anchor_and_revocation(self):
+        from gateway import password_verifier, verify_admin_password
+        with tempfile.TemporaryDirectory() as tmp:
+            path=str(Path(tmp)/"db")
+            anchor=password_verifier("temporary-test")
+            self.assertTrue(verify_admin_password("temporary-test",anchor))
+            self.assertFalse(verify_admin_password("wrong",anchor))
+            a=BrowserAuth(anchor,path)
+            raw,_=a.issue(True,role="admin")
+            sid=a.session(raw)
+            other,_=a.issue(True)
+            code=a.new_pair()
+            self.assertFalse(a.change_password(sid,"wrong","Strong-new-2026"))
+            self.assertFalse(a.change_password(sid,"temporary-test","aaaaaaaaaaaa"))
+            self.assertTrue(a.change_password(sid,"temporary-test","Strong-new-2026"))
+            self.assertIsNone(a.session(raw))
+            self.assertIsNone(a.session(other))
+            self.assertFalse(a.redeem(code))
+            self.assertFalse(a.check_admin_secret("temporary-test"))
+            a.db.close()
+            b=BrowserAuth(anchor,path)
+            self.assertTrue(b.check_admin_secret("Strong-new-2026"))
+            self.assertFalse(b.check_admin_secret("temporary-test"))
+            self.assertEqual([x[1] for x in b.db.execute("PRAGMA table_info(sessions)")],["sid","expires"])
+            b.db.close()
+            c=BrowserAuth(password_verifier("local-reset-test"),path)
+            self.assertTrue(c.check_admin_secret("local-reset-test"))
+            self.assertFalse(c.check_admin_secret("Strong-new-2026"))
+            c.db.close()
+    def test_memory_only_cannot_change(self):
+        a=BrowserAuth(secret_digest("old-admin"))
+        raw,_=a.issue(True,role="admin")
+        self.assertFalse(a.change_password(a.session(raw),"old-admin","Strong-new-2026"))
+        a.db.close()
+
+class PasswordAPI(APITests):
+    async def test_change_requires_admin_and_current_password(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.g.auth.db.close()
+            self.g.auth=BrowserAuth(secret_digest("old-admin"),str(Path(tmp)/"db"))
+            r=await self.post("login",{"token":"x"*40})
+            operator=r.cookies[COOKIE].value
+            self.assertEqual((await self.post("change-password",{"current":"old-admin","new":"Strong-new-2026"},operator)).status,403)
+            r=await self.post("admin-login",{"secret":"old-admin","remember":True})
+            raw=r.cookies[COOKIE].value
+            self.assertEqual((await self.post("change-password",{"current":"bad","new":"Strong-new-2026"},raw)).status,403)
+            r=await self.post("change-password",{"current":"old-admin","new":"Strong-new-2026"},raw)
+            self.assertEqual(r.status,200)
+            self.assertEqual(r.cookies[COOKIE]["max-age"],"0")
+            self.assertIsNone(self.g.auth.session(raw))
+            self.assertIsNone(self.g.auth.session(operator))
+            self.assertEqual((await self.post("admin-login",{"secret":"old-admin"})).status,403)
+            self.assertEqual((await self.post("admin-login",{"secret":"Strong-new-2026"})).status,200)
