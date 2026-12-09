@@ -421,6 +421,17 @@ class Gateway:
             if action=="overview":
                 if not sid and not self.auth.guest_enabled(): raise web.HTTPForbidden()
                 return self.api_response(self.public_overview())
+            if action in ("snapshot","history"):
+                if not sid: raise web.HTTPUnauthorized()
+                if action=="snapshot":
+                    snap=self.bus.snapshot()
+                    snap.update(broker=self.mqtt.is_connected(),rdk_source=self.source_ok,host=self.host)
+                    return self.api_response(snap)
+                try:
+                    items=self.bus.history_for(request.query.get("device"),request.query.get("signal"),int(request.query.get("limit","120")))
+                except (ValueError,TypeError):
+                    return self.api_response({"error":"invalid history query"},400)
+                return self.api_response({"samples":items,"storage":"volatile","instance":self.bus.instance})
             if action!="status": raise web.HTTPNotFound()
             # Deliberate public projection: no host metrics, names, addresses, signals, or controls.
             guest=self.auth.guest_enabled()
@@ -476,6 +487,12 @@ class Gateway:
             self.auth.lock(sid)
             return self.api_response({"role":"operator"})
         if not self.auth.is_admin(sid): raise web.HTTPForbidden()
+        if action=="runtime-mappings":
+            try:
+                rules=self.bus.set_runtime_mappings(data.get("rules"))
+            except (ValueError,TypeError,KeyError) as exc:
+                return self.api_response({"error":str(exc)},400)
+            return self.api_response({"rules":rules,"persistent":False})
         if action=="change-password":
             if not self.auth.persistent:
                 return self.api_response({"error":"尚未启用持久化存储，请联系设备所有者"},503)

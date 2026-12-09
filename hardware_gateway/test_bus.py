@@ -30,6 +30,23 @@ class TestBus(unittest.TestCase):
         self.assertFalse(self.bus.snapshot()["devices"][0]["online"])
         self.assertEqual(list(self.bus.mapped(self.bus.ingest("rdk-x5","people",2,"rdk",retained=True))),[])
 
+    def test_v25_history_and_rule(self):
+        self.bus.ingest("esp","heartbeat",1,"mqtt")
+        self.bus.ingest("rdk-x5","hands",2,"rdk")
+        self.bus.ingest("rdk-x5","hands",3,"rdk",retained=True)
+        self.assertEqual([x["value"] for x in self.bus.history_for("rdk-x5","hands")],[2])
+        self.bus.ingest("rdk-x5","hands",2,"rdk")
+        rule={"source":"rdk-x5/hands","target":"esp/brightness","transport":"rdk","input":[0,4],"output":[0,1]}
+        with self.assertRaises(ValueError): self.bus.set_runtime_mappings([rule])
+        self.bus.config["mappings"]=[]
+        self.assertEqual(len(self.bus.set_runtime_mappings([rule])),1)
+        item=self.bus.ingest("rdk-x5","hands",3,"rdk")
+        self.assertEqual(list(self.bus.mapped(item))[0][2]["value"],.75)
+        with self.assertRaises(ValueError): self.bus.set_runtime_mappings([dict(rule,output=[0,2])])
+        self.assertEqual(len(self.bus.runtime_mappings),1)
+        self.bus.set_runtime_mappings([])
+        self.assertEqual(self.bus.runtime_mappings,[])
+
     def test_ack(self):
         self.bus.ingest("esp","heartbeat",1,"mqtt")
         p=self.bus.command("esp","brightness",.4)

@@ -1,7 +1,7 @@
 name: Hardware Gateway candidate
 on:
   push:
-    branches: [feature/alan-hardware-gateway-v1, feature/v1.4-ai-gateway-control-center]
+    branches: [feature/alan-hardware-gateway-v1, feature/v1.4-ai-gateway-control-center, feature/v2.5-unified-iot-platform]
   workflow_dispatch:
 jobs:
   unit:
