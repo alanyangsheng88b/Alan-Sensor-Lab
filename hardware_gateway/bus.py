@@ -148,3 +148,78 @@ class Bus:
                 "devices":[dict(d,online=now-d["last_seen"]<=15) for d in self.devices.values()],
                 "signals":list(self.signals.values()),"acks":list(self.acks.values()),
                 "commands":self.config.get("commands",{}),"mappings":[*self.config.get("mappings",[]),*self.runtime_mappings],"runtime_mappings":self.runtime_mappings}
+
+
+# V3.0: read-only software-defined device projection. No trust is inferred
+# from telemetry names, and no external route is opened by a declaration.
+HYBRID_SCHEMA = "alan.device-model/v1"
+DIRECT_PROTOCOLS = ("usb", "rtsp", "webrtc", "udp", "osc", "ethernet", "wifi", "ble", "uart", "audio")
+
+def direct_declarations(config):
+    raw = config.get("data_paths", [])
+    if not isinstance(raw, list) or len(raw) > 32:
+        return []
+    result = []
+    seen = set()
+    for item in raw:
+        try:
+            if not isinstance(item, dict) or set(item) != {"id", "source", "target", "protocol"}:
+                continue
+            ident, source, target = (name(item[k]) for k in ("id", "source", "target"))
+            if ident in seen or source == target or item["protocol"] not in DIRECT_PROTOCOLS:
+                continue
+            seen.add(ident)
+            result.append({"id": ident, "source": source, "target": target,
+                           "protocol": item["protocol"], "plane": "data",
+                           "mode": "direct", "state": "declared_unverified"})
+        except (ValueError, TypeError):
+            continue
+    return result
+
+def hybrid_snapshot(snap, config, broker, source_ok, now=None):
+    """Project observations into a stable schema, not an authorization registry."""
+    now = time.time() if now is None else now
+    observed = {}
+    for signal in snap["signals"]:
+        observed.setdefault(signal["device"], []).append({
+            "id": signal["signal"], "type": "number",
+            "fresh": not signal["retained"] and 0 <= now-signal["timestamp"] <= 15,
+            "value": signal["value"], "observed_at": signal["timestamp"]})
+    devices = []
+    links = []
+    for d in snap["devices"]:
+        ident = d["device"]
+        transport = d["transport"]
+        live = bool(d["online"]) and 0 <= now-d["last_seen"] <= 15
+        if transport == "mqtt":
+            live = live and bool(broker)
+        if transport == "rdk":
+            live = live and bool(source_ok)
+        commands = config.get("commands", {}).get(ident, {})
+        capabilities = []
+        for key, limits in commands.items():
+            try:
+                low, high = map(number, limits)
+                if low <= high:
+                    capabilities.append({"id": name(key), "range": [low, high],
+                        "available": live and transport == "mqtt" and bool(broker)})
+            except (ValueError, TypeError):
+                continue
+        devices.append({"id": ident, "kind": "observed_node", "transport": transport,
+            "state": "online" if live else "offline", "last_seen": d["last_seen"],
+            "properties": observed.get(ident, []), "commands": capabilities,
+            "receipts": [a for a in snap["acks"] if a["device"] == ident],
+            "autonomy": "unknown", "config_version": None, "identity": "observed_not_attested"})
+        links.append({"source": ident, "target": "gateway", "plane": "data",
+                      "protocol": transport, "mode": "bus",
+                      "state": "observed" if live else "offline"})
+        if capabilities and transport == "mqtt":
+            links.append({"source": "control-plane", "target": ident,
+                          "plane": "control", "protocol": "mqtt", "mode": "bus",
+                          "state": "available" if live else "offline"})
+    return {"schema": HYBRID_SCHEMA, "sampled_at": now, "devices": devices,
+            "control_plane": {"id": "control-plane", "state": "online"},
+            "gateway": {"id": "gateway", "broker_online": bool(broker)},
+            "links": links + direct_declarations(config),
+            "policy": {"authority": "existing_gateway_acl", "runtime_mappings": snap["runtime_mappings"],
+                       "direct_path_activation": "external_only"}}

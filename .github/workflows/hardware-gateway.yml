@@ -1,7 +1,7 @@
 name: Hardware Gateway candidate
 on:
   push:
-    branches: [feature/alan-hardware-gateway-v1, feature/v1.4-ai-gateway-control-center, feature/v2.5-unified-iot-platform, feature/v2.6-iot-studio-pro, feature/v2.7-device-studio]
+    branches: [feature/alan-hardware-gateway-v1, feature/v1.4-ai-gateway-control-center, feature/v2.5-unified-iot-platform, feature/v2.6-iot-studio-pro, feature/v2.7-device-studio, feature/v3.0-hybrid-iot-platform]
   workflow_dispatch:
 jobs:
   unit:
@@ -15,7 +15,7 @@ jobs:
         with:
           python-version: '3.10'
       - run: pip install -r requirements.txt
-      - run: python -m unittest -v test_bus
+      - run: python -m unittest -v test_bus test_hybrid
       - run: python -m py_compile bus.py gateway.py diagnostics.py
       - run: python -c "import gateway; assert gateway.lan_bind('192.168.1.5') == '192.168.1.5'"
       - run: python -m unittest -v test_lan_bind test_admin test_origin test_web_interfaces test_browser_auth test_studio_shell test_device_inventory test_camera_link test_vision_projection

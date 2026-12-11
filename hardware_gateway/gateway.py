@@ -496,6 +496,10 @@ class Gateway:
                     raise ValueError("invalid jpeg")
                 return bytes(body)
 
+    def hybrid(self, snap):
+        from bus import hybrid_snapshot
+        return hybrid_snapshot(snap, self.cfg, self.mqtt.is_connected(), self.source_ok)
+
     async def api(self,request):
         action=request.match_info["action"]
         sid=self.browser_sid(request)
@@ -526,11 +530,15 @@ class Gateway:
             if action=="overview":
                 if not sid and not self.auth.guest_enabled(): raise web.HTTPForbidden()
                 return self.api_response(self.public_overview())
+            if action=="hybrid":
+                if not sid: raise web.HTTPUnauthorized()
+                return self.api_response(self.hybrid(self.bus.snapshot()))
             if action in ("snapshot","history"):
                 if not sid: raise web.HTTPUnauthorized()
                 if action=="snapshot":
                     snap=self.bus.snapshot()
                     snap.update(broker=self.mqtt.is_connected(),rdk_source=self.source_ok,host=self.host,vision=self.vision)
+                    snap["hybrid"] = self.hybrid(snap)
                     return self.api_response(snap)
                 try:
                     items=self.bus.history_for(request.query.get("device"),request.query.get("signal"),int(request.query.get("limit","120")))
@@ -647,6 +655,7 @@ class Gateway:
                     break
                 snap = self.bus.snapshot()
                 snap.update(type="snapshot",broker=self.mqtt.is_connected(),rdk_source=self.source_ok,host=self.host,vision=self.vision)
+                snap["hybrid"] = self.hybrid(snap)
                 await asyncio.wait_for(ws.send_json(snap),2)
                 try:
                     message = await ws.receive(timeout=.5)
