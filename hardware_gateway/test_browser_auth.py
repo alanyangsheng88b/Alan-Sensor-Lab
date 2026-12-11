@@ -87,6 +87,17 @@ class APITests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.g.auth.session(other))
         self.assertEqual((await self.post("logout",{},raw)).status,200)
         self.assertIsNone(self.g.auth.session(raw))
+    async def test_hybrid_permissions(self):
+        self.g.bus.ingest("esp","heartbeat",1,"mqtt")
+        self.assertEqual((await self.client.get("/api/hybrid")).status,401)
+        overview=await (await self.client.get("/api/overview")).json()
+        self.assertNotIn("hybrid",overview)
+        login=await self.post("login",{"token":"x"*40})
+        headers={"Cookie":COOKIE+"="+login.cookies[COOKIE].value}
+        result=await self.client.get("/api/hybrid",headers=headers)
+        self.assertEqual(result.status,200)
+        self.assertEqual((await result.json())["schema"],"alan.device-model/v1")
+        self.assertEqual((await self.post("hybrid",{},login.cookies[COOKIE].value)).status,403)
     async def test_v25_rest_permissions(self):
         self.g.bus.ingest("rdk-x5","hands",2,"rdk")
         for path in ("/api/snapshot","/api/history?device=rdk-x5&signal=hands"):

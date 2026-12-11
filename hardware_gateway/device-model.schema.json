@@ -1,0 +1,204 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Alan hybrid device projection v1",
+  "type": "object",
+  "required": [
+    "schema",
+    "sampled_at",
+    "devices",
+    "control_plane",
+    "gateway",
+    "links",
+    "policy"
+  ],
+  "properties": {
+    "schema": {
+      "const": "alan.device-model/v1"
+    },
+    "sampled_at": {
+      "type": "number"
+    },
+    "devices": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "$ref": "#/$defs/device"
+      }
+    },
+    "control_plane": {
+      "type": "object"
+    },
+    "gateway": {
+      "type": "object"
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/link"
+      }
+    },
+    "policy": {
+      "type": "object"
+    }
+  },
+  "$defs": {
+    "device": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "transport",
+        "state",
+        "last_seen",
+        "properties",
+        "commands",
+        "receipts",
+        "autonomy",
+        "config_version",
+        "identity"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,48}$"
+        },
+        "kind": {
+          "const": "observed_node"
+        },
+        "transport": {
+          "enum": [
+            "mqtt",
+            "osc",
+            "rdk"
+          ]
+        },
+        "state": {
+          "enum": [
+            "online",
+            "offline"
+          ]
+        },
+        "last_seen": {
+          "type": "number"
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "type",
+              "fresh",
+              "value",
+              "observed_at"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "const": "number"
+              },
+              "fresh": {
+                "type": "boolean"
+              },
+              "value": {
+                "type": "number"
+              },
+              "observed_at": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "range",
+              "available"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "range": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "available": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "receipts": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "autonomy": {
+          "const": "unknown"
+        },
+        "config_version": {
+          "type": "null"
+        },
+        "identity": {
+          "const": "observed_not_attested"
+        }
+      }
+    },
+    "link": {
+      "type": "object",
+      "required": [
+        "source",
+        "target",
+        "plane",
+        "protocol",
+        "mode",
+        "state"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "plane": {
+          "enum": [
+            "control",
+            "data"
+          ]
+        },
+        "protocol": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "bus",
+            "direct"
+          ]
+        },
+        "state": {
+          "enum": [
+            "observed",
+            "available",
+            "offline",
+            "declared_unverified"
+          ]
+        }
+      }
+    }
+  }
+}
